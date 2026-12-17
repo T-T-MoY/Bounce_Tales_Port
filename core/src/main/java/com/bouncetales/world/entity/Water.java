@@ -1,6 +1,7 @@
 package com.bouncetales.world.entity;
 
 import com.badlogic.gdx.math.Vector2;
+import com.bouncetales.effects.ParticleSystem;
 import com.bouncetales.physics.BallBody;
 import com.bouncetales.world.Entity;
 import com.bouncetales.world.Geom;
@@ -42,6 +43,14 @@ public final class Water {
     private final Vector2 prev = new Vector2();
     private final Vector2 cur = new Vector2();
     private final Vector2 tmp = new Vector2();
+
+    /**
+     * {@code i.u}: temporizador de emision durante el render. En aguas invisibles emite
+     * estelas de corriente ({@code f171i}) y en visibles burbujas desde el fondo ({@code f157c}).
+     */
+    public float renderTimerMs;
+    /** {@code i.t}: temporizador de burbujas alrededor de la bola (aguas visibles). */
+    public float bubbleTimerMs;
 
     public Water(Entity entity) {
         this.entity = entity;
@@ -98,6 +107,10 @@ public final class Water {
      *         por frame, {@code n.f152a})
      */
     public boolean apply(BallBody ball, float dt) {
+        return apply(ball, dt, null);
+    }
+
+    public boolean apply(BallBody ball, float dt, ParticleSystem particles) {
         if (entity.detached || data == null) {
             return false;
         }
@@ -117,7 +130,14 @@ public final class Water {
 
         // Salpicadura: el original prueba el segmento recorrido contra la linea de superficie.
         if (data.visible() && crossesSurface(prev.y, cur.y, prev.x, cur.x, radius)) {
-            splash(ball, Math.abs(ball.vy));
+            // i.java:158/167: ondas y f156b solo si el agua no es solida (i.g == 0).
+            if (!data.solid) {
+                splash(ball, Math.abs(ball.vy));
+                // i.java:167-174: f156b en (ballX, worldY + surface), fuerza segun |vy|.
+                if (particles != null) {
+                    particles.waterSplash(ball.x, entity.worldY() + data.surface, ball.vy);
+                }
+            }
             ball.visualVx /= 3f;
             ball.visualVy /= 3f;
         }
@@ -135,6 +155,17 @@ public final class Water {
             ball.vx -= ball.vx * k;
             ball.vy -= ball.vy * k;
             ball.inWater = true;
+            // i.java:248-254: cada 150 ms, burbujas alrededor de la bola que suben hasta
+            // la superficie del agua. Cantidad = velocidad de la bola / 60.
+            if (particles != null) {
+                bubbleTimerMs += dt * 1000f;
+                if (bubbleTimerMs > 150f) {
+                    int count = (int) ball.speed() / 60;
+                    particles.waterBubbles(ball.x, ball.y, count,
+                            entity.worldY() + data.surface);
+                    bubbleTimerMs = 0f;
+                }
+            }
         }
         ball.touchedWater = true;
         return true;
@@ -176,5 +207,15 @@ public final class Water {
             return 0f;
         }
         return v > 1f ? 1f : v;
+    }
+
+    /** Reinicia ondas y temporizadores de particulas al reiniciar el nivel. */
+    public void reset() {
+        for (int i = 0; i < wave.length; i++) {
+            wave[i] = 0f;
+            waveVelocity[i] = 0f;
+        }
+        renderTimerMs = 0f;
+        bubbleTimerMs = 0f;
     }
 }

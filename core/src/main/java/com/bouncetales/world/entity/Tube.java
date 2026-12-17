@@ -2,6 +2,7 @@ package com.bouncetales.world.entity;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.math.Vector2;
+import com.bouncetales.effects.ParticleSystem;
 import com.bouncetales.physics.BallBody;
 import com.bouncetales.world.Entity;
 import com.bouncetales.world.Geom;
@@ -69,6 +70,10 @@ public final class Tube {
     }
 
     public void update(float dt, BallBody ball) {
+        update(dt, ball, null);
+    }
+
+    public void update(float dt, BallBody ball, ParticleSystem particles) {
         cooldown = Math.max(0f, cooldown - dt);
         if (!holding || entity.detached || ball == null) {
             return;
@@ -81,7 +86,7 @@ public final class Tube {
 
         remaining = Math.max(0f, remaining - dt);
         if (!launched && remaining <= LAUNCH_REMAINING) {
-            launch(ball);
+            launch(ball, particles);
         } else if (!launched) {
             holdBall(ball);
         }
@@ -145,7 +150,7 @@ public final class Tube {
         stopBallAt(ball, point.x, point.y);
     }
 
-    private void launch(BallBody ball) {
+    private void launch(BallBody ball, ParticleSystem particles) {
         entity.localToWorld(OUTLET_DISTANCE, 0f, point);
         stopBallAt(ball, point.x, point.y);
         ball.vx = power * POWER_SCALE * entity.world.m00;
@@ -153,6 +158,10 @@ public final class Tube {
         holding = false;
         launched = true;
         cooldown = COOLDOWN;
+        // l.java:148-154: chorro de particulas en la boca del tubo, en la direccion del eje X.
+        if (particles != null) {
+            particles.tubeFired(point.x, point.y, entity.world.m00, entity.world.m10);
+        }
         Gdx.app.log("Tube", "lanzamiento entidad " + entity.index + " velocidad=("
                 + String.format("%.1f", ball.vx) + ", "
                 + String.format("%.1f", ball.vy) + ")");

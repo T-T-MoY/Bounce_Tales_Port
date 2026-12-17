@@ -2,6 +2,7 @@ package com.bouncetales.world.entity;
 
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Array;
+import com.bouncetales.effects.ParticleSystem;
 import com.bouncetales.physics.BallBody;
 import com.bouncetales.world.Entity;
 import com.bouncetales.world.Level;
@@ -27,13 +28,19 @@ public final class LevelEntities {
     public final Array<Tube> tubes = new Array<>();
 
     private final Level level;
+    private final ParticleSystem particles;
     private final Vector2 prev = new Vector2();
     private final Vector2 cur = new Vector2();
 
     private int collected;
 
     public LevelEntities(Level level) {
+        this(level, null);
+    }
+
+    public LevelEntities(Level level, ParticleSystem particles) {
         this.level = level;
+        this.particles = particles;
         for (Entity e : level.entities) {
             switch (e.tag) {
                 case Entity.TAG_COLLECTIBLE:
@@ -90,7 +97,7 @@ public final class LevelEntities {
             enemy.update(dt, ball);
         }
         for (Tube tube : tubes) {
-            tube.update(dt, ball);
+            tube.update(dt, ball, particles);
         }
     }
 
@@ -134,6 +141,10 @@ public final class LevelEntities {
             if (c.tryCollect(cur.x, cur.y)) {
                 collected++;
                 events |= EVENT_COLLECTED;
+                // c.java:574-578: estrellas en la posicion de mundo del coleccionable.
+                if (particles != null) {
+                    particles.eggCollected(c.entity.worldX(), c.entity.worldY());
+                }
             }
         }
 
@@ -157,6 +168,11 @@ public final class LevelEntities {
             int hit = e.onBallContact(ball, prev.x, prev.y, cur.x, cur.y);
             if (hit == Enemy.HIT_STOMP) {
                 events |= EVENT_STOMP;
+                // m.java:173-177: explosion en el centro (y + mitad de altura) del enemigo.
+                if (particles != null) {
+                    particles.enemyKilled(e.entity.worldX(),
+                            e.entity.worldY() + e.height() * 0.5f);
+                }
             } else if (hit == Enemy.HIT_DAMAGE) {
                 if (vars != null) {
                     vars[0] = 1;
@@ -170,7 +186,7 @@ public final class LevelEntities {
                 continue;
             }
             // n.f152a: el original solo deja que un cuerpo de agua actuue por frame.
-            if (w.apply(ball, dt)) {
+            if (w.apply(ball, dt, particles)) {
                 break;
             }
         }
@@ -199,6 +215,9 @@ public final class LevelEntities {
         }
         for (Tube tube : tubes) {
             tube.reset();
+        }
+        for (Water water : waters) {
+            water.reset();
         }
     }
 

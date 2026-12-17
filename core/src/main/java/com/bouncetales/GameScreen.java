@@ -15,6 +15,7 @@ import com.bouncetales.asset.LevelLoader;
 import com.bouncetales.asset.ResourceIndex;
 import com.bouncetales.asset.SpriteBank;
 import com.bouncetales.audio.SoundBank;
+import com.bouncetales.effects.ParticleSystem;
 import com.bouncetales.physics.BallBody;
 import com.bouncetales.physics.CollisionWorld;
 import com.bouncetales.render.Background;
@@ -106,6 +107,7 @@ public final class GameScreen implements Screen {
     private LevelEntities levelEntities;
     private TriggerVM triggerVM;
     private SoundBank soundBank;
+    private ParticleSystem particles;
     private Hud hud;
     private final int[] vars = new int[256];
 
@@ -120,6 +122,7 @@ public final class GameScreen implements Screen {
     private boolean dying;
     private float deathTimer;
     private float deathBaseY;
+    private float dustTimerMs;
     private int lastFaceState;
     private boolean faceForced;
 
@@ -173,7 +176,8 @@ public final class GameScreen implements Screen {
 
         soundBank = new SoundBank();
         soundBank.playMusic(LevelCatalog.musicId(levelIndex));
-        levelEntities = new LevelEntities(level);
+        particles = new ParticleSystem();
+        levelEntities = new LevelEntities(level, particles);
 
         transform = new ScreenTransform(SCREEN_WIDTH, SCREEN_HEIGHT);
         if (level.ball != null) {
@@ -187,6 +191,7 @@ public final class GameScreen implements Screen {
                 GraphicsSettings.scale(), GraphicsSettings.imageFolder());
         background = Background.forLevel(levelName, spriteDrawer);
         levelRenderer = new LevelRenderer(batch, shapes, spriteDrawer, transform);
+        levelRenderer.setParticles(particles);
         loadTubeMeshes();
 
         // --- Fase 2: fisica ---
@@ -292,8 +297,11 @@ public final class GameScreen implements Screen {
         }
         updateBallFace(delta);
 
+        float frameDelta = Math.min(delta, MAX_FRAME_DELTA);
+        int frameDeltaMs = Math.round(frameDelta * 1000f);
+
         if (victory) {
-            victoryTimer += Math.min(delta, MAX_FRAME_DELTA);
+            victoryTimer += frameDelta;
             if (!advanceRequested && game != null && victoryTimer >= VICTORY_DELAY) {
                 advanceRequested = true;
                 game.levelCompleted(levelName);
@@ -301,13 +309,17 @@ public final class GameScreen implements Screen {
             }
         }
 
-        stepPhysics(Math.min(delta, MAX_FRAME_DELTA));
-        levelRenderer.addTime(Math.min(delta, MAX_FRAME_DELTA));
+        stepPhysics(frameDelta);
+        levelRenderer.addTime(frameDelta);
         if (dying) {
-            deathTimer += Math.min(delta, MAX_FRAME_DELTA);
+            deathTimer += frameDelta;
             if (deathTimer >= DEATH_TOTAL_TIME) {
                 resetLevel();
             }
+        }
+        updateDust(frameDeltaMs);
+        if (particles != null) {
+            particles.update(frameDeltaMs);
         }
         if (ball != null) {
             levelRenderer.setBallPosition(ball.x, dying ? deathBallY() : ball.y);
@@ -491,8 +503,30 @@ public final class GameScreen implements Screen {
         ProgressStore.complete(levelName, levelTime);
         soundBank.stopMusic();
         soundBank.playSound(LevelCatalog.levelCompleteJingleId());
+        // n.java:1376-1384: explosion de 20 particulas en la posicion de la bola.
+        if (particles != null && ball != null) {
+            particles.levelWon(ball.x, ball.y);
+        }
         Gdx.app.log("Bounce", "nivel completado: " + levelName
                 + " (" + levelEntities.collected() + "/" + levelEntities.total() + ")");
+    }
+
+    /**
+     * {@code c.java:969-975}: destellos f158d alrededor de la bola normal cada 150 ms,
+     * con cantidad igual a velocidad/120.
+     */
+    private void updateDust(int frameDeltaMs) {
+        if (ball == null || ball.type != BallBody.TYPE_NORMAL) {
+            return;
+        }
+        dustTimerMs += frameDeltaMs;
+        if (dustTimerMs > 150f) {
+            int count = ((int) ball.speed()) / 120;
+            if (particles != null) {
+                particles.ballDust(ball.x, ball.y, count);
+            }
+            dustTimerMs = 0f;
+        }
     }
 
     /**
@@ -695,6 +729,10 @@ public final class GameScreen implements Screen {
         }
         cameraSpring.snap(ball);
         levelRenderer.setBallPosition(ball.x, ball.y);
+        if (particles != null) {
+            particles.clear();
+        }
+        dustTimerMs = 0f;
         accumulator = 0f;
         victory = false;
         victoryTimer = 0f;

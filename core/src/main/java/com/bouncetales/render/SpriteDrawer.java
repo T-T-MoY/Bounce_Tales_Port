@@ -43,6 +43,9 @@ public final class SpriteDrawer implements Disposable {
     /** Evita repetir el aviso de fallback para la misma imagen. */
     private final IntSet warnedImages = new IntSet();
 
+    /** Filtrado lineal para los sprites originales (el menu lo activa para su look suave). */
+    private boolean smoothFilter;
+
     public SpriteDrawer(SpriteBank bank, ScreenTransform transform) {
         this(bank, transform, bank.imageScale(), bank.imageFolder());
     }
@@ -188,6 +191,75 @@ public final class SpriteDrawer implements Disposable {
         float left = screenX - d.offsetX;
         float top = screenY - d.offsetY;
         batch.draw(region, left, transform.glY(top), d.width, -d.height);
+    }
+
+    /**
+     * Activa o desactiva el filtrado lineal de los sprites originales. Debe llamarse antes
+     * de cargar imagenes; el menu principal lo usa para escalar el logo y los herrajes sin
+     * aspecto pixelado. El modo HD ya usa filtrado con mipmaps.
+     */
+    public void setSmoothFilter(boolean smooth) {
+        this.smoothFilter = smooth;
+    }
+
+    /**
+     * Dibuja un descriptor o prefab simple centrado en {@code (centerX, centerTop)} con
+     * escala independiente por eje. Un valor negativo en {@code scaleX}/{@code scaleY}
+     * espeja el sprite. La posicion en Y se expresa en pixeles de pantalla (0 arriba),
+     * igual que el resto de metodos del dibujante.
+     */
+    public boolean drawCentered(SpriteBatch batch, int spriteId, float centerX, float centerTop,
+                                float scaleX, float scaleY) {
+        if (spriteId < 0) {
+            return false;
+        }
+        int imageId;
+        int srcX;
+        int srcY;
+        int w;
+        int h;
+        if (spriteId < SpriteBank.FIRST_PREFAB_ID) {
+            SpriteDescriptor d = bank.descriptor(spriteId);
+            if (d == null) {
+                return false;
+            }
+            imageId = d.imageId;
+            srcX = d.srcX;
+            srcY = d.srcY;
+            w = d.width;
+            h = d.height;
+        } else {
+            Prefab p = bank.prefab(spriteId);
+            if (p == null) {
+                return false;
+            }
+            if (p.kind != Prefab.SIMPLE) {
+                // Compuestos y animaciones: se delega en el primer fotograma/parte si existe.
+                if (p.kind == Prefab.ANIMATION && p.frames.length > 0) {
+                    return drawCentered(batch, p.frames[0], centerX, centerTop, scaleX, scaleY);
+                }
+                if (p.kind == Prefab.COMPOUND && p.partSprite.length > 0) {
+                    return drawCentered(batch, p.partSprite[0], centerX, centerTop, scaleX, scaleY);
+                }
+                return false;
+            }
+            imageId = p.imageId;
+            srcX = p.srcX;
+            srcY = p.srcY;
+            w = p.width;
+            h = p.height;
+        }
+        if (w <= 0 || h <= 0) {
+            return false;
+        }
+        TextureRegion region = region(imageId, srcX, srcY, w, h);
+        if (region == null) {
+            return false;
+        }
+        float glCenterY = transform.height - centerTop;
+        batch.draw(region, centerX - w * 0.5f, glCenterY - h * 0.5f, w * 0.5f, h * 0.5f,
+                w, h, scaleX, scaleY, 0f);
+        return true;
     }
 
     /** Dibuja solo las primeras filas de un sprite de descriptor, manteniendo su pivote. */
@@ -342,8 +414,13 @@ public final class SpriteDrawer implements Disposable {
             if (origFile.exists()) {
                 try {
                     texture = new Texture(origFile);
-                    texture.setFilter(Texture.TextureFilter.Nearest,
-                            Texture.TextureFilter.Nearest);
+                    if (smoothFilter) {
+                        texture.setFilter(Texture.TextureFilter.Linear,
+                                Texture.TextureFilter.Linear);
+                    } else {
+                        texture.setFilter(Texture.TextureFilter.Nearest,
+                                Texture.TextureFilter.Nearest);
+                    }
                     scale = 1;
                 } catch (Throwable t) {
                     log("error cargando imagen original " + origPath + ": " + t.getMessage());

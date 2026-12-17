@@ -4,14 +4,18 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.OrthographicCamera;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer.ShapeType;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.ScreenUtils;
-import com.badlogic.gdx.utils.viewport.FitViewport;
+import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.bouncetales.asset.LevelCatalog;
 import com.bouncetales.asset.SpriteBank;
@@ -27,37 +31,63 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Menu principal con el aspecto del original: fondo de madera con el logo de {@code t.png},
- * etiquetas doradas y flechas verdes sobre la opcion activa.
+ * Menu principal con el aspecto del original (madera, logo, bisagras, esquinas metalicas,
+ * etiquetas crema/naranja y flechas verdes) adaptado a pantallas 16:9.
  *
  * <p>El original montaba este menu en {@code h.java} y los estados 17/22/10 de {@code n.java},
- * dibujando el prefab 332 centrado en 240x320 y dos bisagras metalicas a la izquierda. Este port
- * reutiliza ese mismo prefab ({@link SpriteBank}) en lugar de imitar la madera a mano, y conserva
- * todas las opciones del port: continuar, nueva partida, selector de niveles, instrucciones,
- * puntuaciones y configuracion, ademas de salir.
+ * dibujando el prefab 332 centrado en 240x320 y dos bisagras metalicas a la izquierda. Este
+ * port conserva la misma paleta y los sprites del menu ({@code t.png}), pero usa un
+ * {@link ExtendViewport} con altura logica 320: en 16:9 el tablero de madera ocupa todo el
+ * ancho visible, con el logo a la izquierda y el panel de opciones a la derecha.
  *
- * <p>Las pantallas secundarias (niveles, instrucciones, puntuaciones y configuracion) usan el
- * pergamino del original (prefab 331) con titulo naranja y texto oscuro, como los dialogos del
- * juego.
+ * <p>Las pantallas secundarias (niveles, instrucciones, puntuaciones y configuracion) usan
+ * una tarjeta de pergamino ancha con titulo naranja y texto oscuro, como los dialogos del
+ * juego original, pero aprovechando el espacio horizontal (dos columnas en puntuaciones,
+ * ficha lateral de nivel, etc.).
  */
 public final class MenuScreen implements Screen {
 
     private static final int SCREEN_WIDTH = GameScreen.SCREEN_WIDTH;
     private static final int SCREEN_HEIGHT = GameScreen.SCREEN_HEIGHT;
 
-    private static final float MAIN_FIRST_BASELINE = 143f;
-    private static final float MAIN_PITCH = 21f;
+    // ------------------------------------------------------------------------------------
+    // Paleta (la del menu original, con algunos tonos de apoyo)
+    // ------------------------------------------------------------------------------------
 
-    private static final float LABEL_SCALE = 0.94f;
-    private static final float TITLE_SCALE = 1.05f;
-    private static final float BODY_SCALE = 0.86f;
-    private static final float SMALL_SCALE = 0.72f;
-    private static final float SOFTKEY_SCALE = 0.82f;
+    private static final Color WOOD = new Color(100 / 255f, 67 / 255f, 48 / 255f, 1f);
+    private static final Color WOOD_LIGHT = new Color(168 / 255f, 118 / 255f, 78 / 255f, 1f);
+    private static final Color WOOD_DARK = new Color(55 / 255f, 25 / 255f, 9 / 255f, 1f);
+    private static final Color WOOD_DEEP = new Color(30 / 255f, 13 / 255f, 5 / 255f, 1f);
+    private static final Color WOOD_BG = new Color(24 / 255f, 10 / 255f, 4 / 255f, 1f);
+    private static final Color CREAM = new Color(248 / 255f, 232 / 255f, 176 / 255f, 1f);
+    private static final Color CREAM_BRIGHT = new Color(1f, 0.96f, 0.84f, 1f);
+    private static final Color ORANGE = new Color(1f, 120 / 255f, 0f, 1f);
+    private static final Color ORANGE_LIGHT = new Color(1f, 158 / 255f, 54 / 255f, 1f);
+    private static final Color ORANGE_DEEP = new Color(214 / 255f, 86 / 255f, 5 / 255f, 1f);
+    private static final Color INK = new Color(0.16f, 0.095f, 0.04f, 1f);
+    private static final Color BROWN_TEXT = new Color(0.42f, 0.28f, 0.14f, 1f);
+    private static final Color BROWN_LIGHT = new Color(0.56f, 0.43f, 0.28f, 1f);
+    private static final Color DANGER = new Color(0.72f, 0.15f, 0.06f, 1f);
+    private static final Color DANGER_LIGHT = new Color(0.84f, 0.30f, 0.16f, 1f);
+    private static final Color DANGER_DEEP = new Color(0.62f, 0.11f, 0.04f, 1f);
+    private static final Color GREEN = new Color(0.40f, 0.70f, 0.12f, 1f);
+    private static final Color GREEN_DEEP = new Color(0.30f, 0.56f, 0.08f, 1f);
+    private static final Color BLACK = new Color(0f, 0f, 0f, 1f);
+    private static final Color WHITE = new Color(1f, 1f, 1f, 1f);
 
-    private static final float CONFIG_FIRST_BASELINE = 84f;
-    private static final float CONFIG_PITCH = 26f;
+    // ------------------------------------------------------------------------------------
+    // Escalas logicas de texto (multiplican la base de FontManager, arial-15 equivalente)
+    // ------------------------------------------------------------------------------------
 
-    private static final float SOFTKEY_BASELINE = 303f;
+    private static final float TITLE_SIZE = 1.40f;
+    private static final float ROW_SIZE = 1.02f;
+    private static final float SUBHEAD_SIZE = 0.62f;
+    private static final float BODY_SIZE = 0.68f;
+    private static final float SMALL_SIZE = 0.58f;
+    private static final float HINT_KEY_SIZE = 0.62f;
+    private static final float HINT_LABEL_SIZE = 0.68f;
+
+    private static final float TOAST_DURATION = 2.2f;
 
     private static final int ROW_CONTINUE = 1;
     private static final int ROW_NEW_GAME = 2;
@@ -73,16 +103,6 @@ public final class MenuScreen implements Screen {
     private static final int ROW_EXIT = 12;
     private static final int ROW_BACK = 13;
 
-    private static final Color WOOD = new Color(100 / 255f, 67 / 255f, 48 / 255f, 1f);
-    private static final Color WOOD_DARK = new Color(55 / 255f, 25 / 255f, 9 / 255f, 1f);
-    private static final Color WOOD_MID = new Color(85 / 255f, 39 / 255f, 15 / 255f, 1f);
-    private static final Color FOOTER = new Color(45 / 255f, 20 / 255f, 7 / 255f, 1f);
-    private static final Color CREAM = new Color(248 / 255f, 232 / 255f, 176 / 255f, 1f);
-    private static final Color ORANGE = new Color(1f, 120 / 255f, 0f, 1f);
-    private static final Color INK = new Color(0.07f, 0.045f, 0.02f, 1f);
-    private static final Color BROWN_TEXT = new Color(0.42f, 0.28f, 0.14f, 1f);
-    private static final Color DANGER = new Color(0.80f, 0.14f, 0.06f, 1f);
-
     private static final String[] CHAPTER_TABS = {"1", "2", "3", "EXTRA"};
     private static final String[] LEVEL_NAMES = {
             "Mañana con niebla", "A la caza de colores", "Ya casi está", "Último viaje",
@@ -91,8 +111,25 @@ public final class MenuScreen implements Screen {
             "Camino secreto", "Túnel de los tesoros", "Feria fantástica", "Nivel extra"
     };
 
-    private static final float[] OUTLINE_X = {-1f, 1f, 0f, 0f, -1f, 1f, -1f, 1f};
-    private static final float[] OUTLINE_Y = {0f, 0f, -1f, 1f, -1f, 1f, 1f, -1f};
+    // Contenido de la pantalla de instrucciones (dos paginas).
+    private static final String[][] CONTROL_ROWS = {
+            {"A / D", "Moverse"},
+            {"ESPACIO", "Saltar"},
+            {"1 \u00b7 2 \u00b7 3", "Normal, piedra, bal\u00f3n"},
+            {"TAB", "Cambiar de forma"},
+            {"ESPACIO", "Tubo: apunta y dispara"},
+            {"ESC", "Volver al men\u00fa"},
+            {"F1", "Aristas de colisi\u00f3n"},
+            {"F11", "Pantalla completa"}
+    };
+    private static final String[] OBJECTIVE_LINES = {
+            "Recoge todos los huevos de cada nivel para completarlo.",
+            "Sigue las flechas y evita los peligros.",
+            "El agua frena la bola: la piedra se hunde y el bal\u00f3n flota.",
+            "Los tubos te lanzan a zonas ocultas.",
+            "Completa los 16 niveles y supera tu mejor tiempo."
+    };
+    private static final int INSTRUCTION_PAGES = 2;
 
     private static final int[] MENU_KEYS = {
             Input.Keys.UP, Input.Keys.W, Input.Keys.DOWN, Input.Keys.S,
@@ -124,6 +161,39 @@ public final class MenuScreen implements Screen {
             this.danger = danger;
         }
     }
+
+    private static final class Hint {
+        final String key;
+        final String label;
+
+        Hint(String key, String label) {
+            this.key = key;
+            this.label = label;
+        }
+    }
+
+    private static final Hint[] FOOTER_MAIN_LEFT = {new Hint("ENTER", "Aceptar")};
+    private static final Hint[] FOOTER_MAIN_RIGHT = {new Hint("ESC", "Salir")};
+
+    private static final Hint[] FOOTER_CONFIG_LEFT = {
+            new Hint("A / D", "Cambiar"), new Hint("ENTER", "Aceptar")
+    };
+    private static final Hint[] FOOTER_CONFIG_RIGHT = {new Hint("ESC", "Volver")};
+
+    private static final Hint[] FOOTER_LEVELS_LEFT = {
+            new Hint("A / D", "Cap\u00edtulo"), new Hint("W / S", "Nivel")
+    };
+    private static final Hint[] FOOTER_LEVELS_RIGHT = {
+            new Hint("ENTER", "Jugar"), new Hint("ESC", "Volver")
+    };
+
+    private static final Hint[] FOOTER_INSTRUCTIONS_LEFT = {
+            new Hint("A / D", "P\u00e1gina")
+    };
+    private static final Hint[] FOOTER_INSTRUCTIONS_RIGHT = {new Hint("ESC", "Volver")};
+
+    private static final Hint[] FOOTER_SCORES_LEFT = {new Hint("R", "Borrar progreso")};
+    private static final Hint[] FOOTER_SCORES_RIGHT = {new Hint("ESC", "Volver")};
 
     private final BounceTalesGame game;
     private final List<String> levels = LevelCatalog.levels();
@@ -158,14 +228,107 @@ public final class MenuScreen implements Screen {
     private float worldHeight = SCREEN_HEIGHT;
     private SpriteBatch batch;
     private ShapeRenderer shapes;
-    private BitmapFont font;
-    private float textScale = 1f;
     private GlyphLayout layout;
     private SoundBank soundBank;
+
+    // Fuentes (outlined = contorno y sombra horneados en el glifo)
+    private BitmapFont titleFont;
+    private float titleBase;
+    private BitmapFont displayFont;
+    private float displayBase;
+    private BitmapFont bodyBoldFont;
+    private float bodyBoldBase;
+    private BitmapFont bodyFont;
+    private float bodyBase;
 
     private SpriteBank spriteBank;
     private SpriteDrawer spriteDrawer;
     private ScreenTransform spriteTransform;
+
+    // Texturas procedurales del menu (madera, brillo y pergamino)
+    private Texture woodTexture;
+    private Texture glowTexture;
+    private Texture parchmentTexture;
+
+    // Geometria calculada (coordenadas en Y hacia abajo, como el original)
+    private float boardLeft;
+    private float boardTop;
+    private float boardRight;
+    private float boardBottom;
+    private float boardW;
+    private float boardH;
+    private float footerTop;
+
+    private float cardX;
+    private float cardTop;
+    private float cardW;
+    private float cardH;
+    private float cardRight;
+    private float cardBottom;
+
+    // Menu principal
+    private float mainLogoCx;
+    private float mainLogoCy;
+    private float mainLogoScale;
+    private float mainPlaqueTop;
+    private float mainPlaqueW;
+    private float mainPlaqueH;
+    private float mainBarTop;
+    private float mainBarH;
+    private float mainPanelX;
+    private float mainPanelTop;
+    private float mainPanelW;
+    private float mainPanelH;
+    private float mainPanelBottom;
+    private float mainRowX;
+    private float mainRowW;
+    private float mainRowH;
+    private float mainRowPitch;
+    private float mainRowFirstTop;
+    private float mainLogoColW;
+
+    // Configuracion
+    private float configX;
+    private float configW;
+    private float configRowH;
+    private float configGap;
+    private float configFirstTop;
+
+    // Selector de niveles
+    private static final float LEVEL_TAB_W = 68f;
+    private static final float LEVEL_TAB_GAP = 10f;
+    private static final float LEVEL_TAB_H = 22f;
+    private static final float LEVEL_ROW_H = 27f;
+    private static final float LEVEL_ROW_GAP = 5f;
+    private float levelTabsLeft;
+    private float levelTabTop;
+    private float levelListX;
+    private float levelListW;
+    private float levelListTop;
+    private float levelListPitch;
+    private float levelDetailX;
+    private float levelDetailW;
+    private float levelDetailTop;
+    private float levelDetailH;
+
+    // Instrucciones
+    private float instrNavTop;
+    private float instrNavSize;
+    private float instrPrevX;
+    private float instrNextX;
+
+    // Dialogo de confirmacion
+    private float dlgX;
+    private float dlgTop;
+    private float dlgW;
+    private float dlgH;
+    private float btnNoX;
+    private float btnSiX;
+    private float btnTop;
+    private float btnW;
+    private float btnH;
+
+    private final Color colorTmp = new Color();
 
     public MenuScreen(BounceTalesGame game, String initialLevel) {
         this.game = game;
@@ -180,15 +343,26 @@ public final class MenuScreen implements Screen {
     @Override
     public void show() {
         camera = new OrthographicCamera();
-        // El menu se dibuja en el lienzo original 240x320 (con bandas negras si la ventana
-        // es mas ancha), igual que la pantalla del juego J2ME.
-        viewport = new FitViewport(SCREEN_WIDTH, SCREEN_HEIGHT, camera);
+        // Altura logica 320 y ancho extendido: en 16:9 el mundo mide ~568.9 x 320 y el
+        // tablero de madera llena toda la ventana sin bandas negras.
+        viewport = new ExtendViewport(SCREEN_WIDTH, SCREEN_HEIGHT, camera);
         batch = new SpriteBatch();
         shapes = new ShapeRenderer();
-        FontManager.UiFont uiFont = FontManager.createUiFont();
-        font = uiFont.font;
-        textScale = uiFont.baseScale;
         layout = new GlyphLayout();
+
+        FontManager.UiFont title = FontManager.createTitleFont();
+        FontManager.UiFont display = FontManager.createDisplayFont();
+        FontManager.UiFont bold = FontManager.createUiBoldFont();
+        FontManager.UiFont body = FontManager.createUiFont();
+        titleFont = title.font;
+        titleBase = title.baseScale;
+        displayFont = display.font;
+        displayBase = display.baseScale;
+        bodyBoldFont = bold.font;
+        bodyBoldBase = bold.baseScale;
+        bodyFont = body.font;
+        bodyBase = body.baseScale;
+
         soundBank = new SoundBank();
         soundBank.playMusic(LevelCatalog.menuMusicId());
 
@@ -202,6 +376,10 @@ public final class MenuScreen implements Screen {
                 Gdx.files.internal("sprites/sprites.json").readString("UTF-8"));
         spriteTransform = new ScreenTransform(SCREEN_WIDTH, SCREEN_HEIGHT);
         rebuildSpriteDrawer();
+
+        woodTexture = createWoodTexture();
+        glowTexture = createGlowTexture();
+        parchmentTexture = createParchmentTexture();
 
         viewport.update(Gdx.graphics.getWidth(), Gdx.graphics.getHeight(), true);
         syncWorldSize();
@@ -233,10 +411,12 @@ public final class MenuScreen implements Screen {
         }
         spriteDrawer = new SpriteDrawer(spriteBank, spriteTransform,
                 GraphicsSettings.scale(), GraphicsSettings.imageFolder());
+        // Los sprites del menu (logo, flechas, herrajes) se escalan con suavidad.
+        spriteDrawer.setSmoothFilter(true);
     }
 
     // ------------------------------------------------------------------------------------
-    // Construccion de filas
+    // Construccion de filas y geometria
     // ------------------------------------------------------------------------------------
 
     private void rebuildRows() {
@@ -244,7 +424,7 @@ public final class MenuScreen implements Screen {
         rows.clear();
 
         if (mode == Mode.CONFIG) {
-            rows.add(new Row(ROW_MUSIC, "Música",
+            rows.add(new Row(ROW_MUSIC, "M\u00fasica",
                     SoundBank.isMusicMuted() ? "OFF" : "ON", false));
             rows.add(new Row(ROW_FX, "Efectos",
                     SoundBank.isFxMuted() ? "OFF" : "ON", false));
@@ -262,7 +442,7 @@ public final class MenuScreen implements Screen {
             rows.add(new Row(ROW_LEVELS, "Niveles", "", false));
             rows.add(new Row(ROW_SCORES, "Puntuaciones", "", false));
             rows.add(new Row(ROW_INSTRUCTIONS, "Instrucciones", "", false));
-            rows.add(new Row(ROW_CONFIG, "Configuración", "", false));
+            rows.add(new Row(ROW_CONFIG, "Configuraci\u00f3n", "", false));
             rows.add(new Row(ROW_EXIT, "Salir", "", false));
         }
 
@@ -287,6 +467,154 @@ public final class MenuScreen implements Screen {
         return -1;
     }
 
+    private void computeBoardLayout() {
+        boardLeft = 14f;
+        boardTop = 12f;
+        boardRight = worldWidth - 14f;
+        boardBottom = worldHeight - 12f;
+        boardW = Math.max(1f, boardRight - boardLeft);
+        boardH = Math.max(1f, boardBottom - boardTop);
+        footerTop = boardBottom - 24f;
+
+        cardW = Math.max(200f, Math.min(boardW - 56f, 484f));
+        cardX = (worldWidth - cardW) * 0.5f;
+        cardRight = cardX + cardW;
+        cardH = Math.max(180f, Math.min(252f, footerTop - 32f));
+        cardBottom = footerTop - 8f;
+        cardTop = cardBottom - cardH;
+    }
+
+    private void computeMainLayout() {
+        float safeLeft = boardLeft + 36f;
+        float safeRight = boardRight - 36f;
+        float rawW = Math.max(140f, safeRight - safeLeft);
+        float contentW = Math.min(470f, rawW);
+        if (rawW > contentW) {
+            // En pantallas ultrapanoramicas se centra la composicion.
+            float shift = (rawW - contentW) * 0.5f;
+            safeLeft += shift;
+            safeRight -= shift;
+        }
+        int n = Math.max(1, rows.size());
+        mainPanelTop = boardTop + 16f;
+        mainPanelBottom = footerTop - 2f;
+
+        if (contentW < 330f) {
+            // Disposicion apilada para ventanas estrechas (4:3 o similares): logo arriba
+            // y panel de opciones debajo.
+            float logoW = Math.min(170f, contentW * 0.45f);
+            mainLogoColW = logoW;
+            mainLogoCx = worldWidth * 0.5f;
+            mainLogoScale = Math.max(0.72f, Math.min(1.15f, (logoW - 4f) / 104f));
+            float logoH = 79f * mainLogoScale;
+            mainLogoCy = boardTop + 8f + logoH * 0.5f;
+            mainPlaqueW = Math.max(120f, Math.min(150f, contentW - 30f));
+            mainPlaqueH = 20f;
+            mainPlaqueTop = boardTop + 8f + logoH + 3f;
+            mainBarTop = mainPlaqueTop + mainPlaqueH + 3f;
+            mainBarH = 4f;
+            float panelTopLimit = mainBarTop + mainBarH + 5f;
+
+            mainPanelX = safeLeft;
+            mainPanelW = contentW;
+            float padX = 12f;
+            mainRowX = mainPanelX + padX;
+            mainRowW = Math.max(80f, mainPanelW - padX * 2f);
+
+            float avail = Math.max(20f, mainPanelBottom - panelTopLimit - 10f);
+            float gapY = 3f;
+            float rowH = Math.min(21f, (avail - (n - 1) * gapY) / n);
+            if (rowH < 15f) {
+                gapY = 1.5f;
+                rowH = Math.min(21f, (avail - (n - 1) * gapY) / n);
+            }
+            mainRowH = Math.max(10f, rowH);
+            mainRowPitch = mainRowH + gapY;
+            float total = n * mainRowH + (n - 1) * gapY;
+            mainPanelH = total + 10f;
+            mainPanelTop = mainPanelBottom - mainPanelH;
+            mainRowFirstTop = mainPanelTop + 5f;
+            return;
+        }
+
+        float logoW = Math.min(205f, contentW * 0.43f);
+        float gap = 20f;
+        float panelW = Math.max(120f, contentW - logoW - gap);
+
+        mainLogoColW = logoW;
+        mainLogoCx = safeLeft + logoW * 0.5f;
+        mainPanelX = safeLeft + logoW + gap;
+        mainPanelW = panelW;
+        mainPanelH = Math.max(120f, mainPanelBottom - mainPanelTop);
+
+        float padX = 22f;
+        mainRowX = mainPanelX + padX;
+        mainRowW = Math.max(80f, mainPanelW - padX * 2f);
+        mainRowH = 30f;
+        float gapY = 5f;
+        mainRowPitch = mainRowH + gapY;
+        float total = n * mainRowH + (n - 1) * gapY;
+        mainRowFirstTop = mainPanelTop + Math.max(6f, (mainPanelH - total) * 0.5f);
+
+        mainLogoScale = Math.max(1.25f, Math.min(2.0f, (logoW - 6f) / 104f));
+        mainLogoCy = boardTop + 116f;
+        mainPlaqueTop = mainLogoCy + 79f * mainLogoScale * 0.5f + 8f;
+        mainPlaqueW = Math.max(140f, Math.min(190f, logoW - 6f));
+        mainPlaqueH = 26f;
+        mainBarTop = mainPlaqueTop + mainPlaqueH + 6f;
+        mainBarH = 5f;
+    }
+
+    private void computeConfigLayout() {
+        configX = cardX + 42f;
+        configW = cardW - 84f;
+        configRowH = 27f;
+        configGap = 4.5f;
+        configFirstTop = cardTop + 56f;
+    }
+
+    private void computeLevelLayout() {
+        float tabsW = CHAPTER_TABS.length * LEVEL_TAB_W + (CHAPTER_TABS.length - 1) * LEVEL_TAB_GAP;
+        levelTabsLeft = (worldWidth - tabsW) * 0.5f;
+        levelTabTop = cardTop + 46f;
+
+        levelListX = cardX + 30f;
+        levelListW = Math.min(232f, (cardW - 78f) * 0.54f);
+        levelListTop = cardTop + 74f;
+        levelListPitch = LEVEL_ROW_H + LEVEL_ROW_GAP;
+
+        levelDetailX = levelListX + levelListW + 24f;
+        levelDetailW = cardRight - 30f - levelDetailX;
+        levelDetailTop = levelListTop;
+        levelDetailH = 156f;
+    }
+
+    private void computeInstructionsLayout() {
+        instrNavSize = 24f;
+        instrNavTop = cardBottom - 32f;
+        instrPrevX = cardX + 26f;
+        instrNextX = cardRight - 26f - instrNavSize;
+    }
+
+    private void computeConfirmLayout() {
+        dlgW = Math.min(320f, cardW - 24f);
+        dlgH = 150f;
+        dlgX = (worldWidth - dlgW) * 0.5f;
+        float availTop = boardTop + 10f;
+        float availBottom = footerTop - 10f;
+        dlgTop = availTop + Math.max(0f, (availBottom - availTop - dlgH) * 0.5f);
+        btnW = 100f;
+        btnH = 27f;
+        btnTop = dlgTop + dlgH - 50f;
+        float total = btnW * 2f + 16f;
+        btnNoX = worldWidth * 0.5f - total * 0.5f;
+        btnSiX = btnNoX + btnW + 16f;
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Bucle principal
+    // ------------------------------------------------------------------------------------
+
     @Override
     public void render(float delta) {
         if (starting) {
@@ -310,12 +638,15 @@ public final class MenuScreen implements Screen {
             }
         }
 
-        ScreenUtils.clear(0f, 0f, 0f, 1f);
+        ScreenUtils.clear(0.08f, 0.035f, 0.015f, 1f);
         viewport.apply();
         camera.update();
         batch.setProjectionMatrix(camera.combined);
         shapes.setProjectionMatrix(camera.combined);
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 
+        computeBoardLayout();
         switch (mode) {
             case LEVELS:
                 drawLevelSelect();
@@ -336,6 +667,8 @@ public final class MenuScreen implements Screen {
         }
         if (confirmAction != null) {
             drawConfirm();
+        } else if (toastTimer > 0f && toast != null) {
+            drawToast();
         }
 
         frame++;
@@ -348,83 +681,549 @@ public final class MenuScreen implements Screen {
     }
 
     // ------------------------------------------------------------------------------------
-    // Fondos
+    // Texturas procedurales
     // ------------------------------------------------------------------------------------
 
-    private float canvasCX() {
-        return (worldWidth - SCREEN_WIDTH) * 0.5f + SCREEN_WIDTH * 0.5f;
+    private static Texture createWoodTexture() {
+        int w = 512;
+        int h = 288;
+        Pixmap pm = new Pixmap(w, h, Pixmap.Format.RGBA8888);
+        float[] bounds = {0f, 0.17f, 0.35f, 0.52f, 0.69f, 0.86f, 1f};
+        float[] tone = {1.00f, 1.06f, 0.94f, 1.04f, 0.97f, 1.05f};
+        float[] knotsX = {0.11f, 0.28f, 0.46f, 0.61f, 0.78f, 0.93f};
+        float[] knotsY = {0.28f, 0.72f, 0.41f, 0.20f, 0.78f, 0.55f};
+        float[] knotsR = {24f, 19f, 17f, 21f, 22f, 15f};
+
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h * 2f - 1f;
+            for (int x = 0; x < w; x++) {
+                float nx = (x + 0.5f) / w * 2f - 1f;
+                float u = (x + 0.5f) / w;
+                int plank = 0;
+                while (plank < bounds.length - 2 && u >= bounds[plank + 1]) {
+                    plank++;
+                }
+                float t = (u - bounds[plank]) / (bounds[plank + 1] - bounds[plank]);
+
+                float grain = (float) (Math.sin(t * 34f + Math.sin(y * 0.045f) * 2.1f
+                        + plank * 1.7f) * 0.55f
+                        + Math.sin(t * 82f + Math.sin(y * 0.021f + plank) * 2.6f) * 0.30f
+                        + Math.sin(y * 0.11f + t * 8f) * 0.15f);
+                float r = 101f * tone[plank] + grain * 10f;
+                float g = 66f * tone[plank] + grain * 7f;
+                float b = 47f * tone[plank] + grain * 4.5f;
+
+                for (int k = 0; k < knotsX.length; k++) {
+                    float dx = x - knotsX[k] * w;
+                    float dy = (y - knotsY[k] * h) * 1.9f;
+                    float d = (float) Math.sqrt(dx * dx + dy * dy);
+                    float rad = knotsR[k];
+                    if (d < rad * 2.4f) {
+                        float env = (float) Math.exp(-d / (rad * 1.1f));
+                        float ring = (float) Math.sin(d * 0.55f) * env;
+                        r -= env * 30f + ring * 5f;
+                        g -= env * 21f + ring * 3.5f;
+                        b -= env * 15f + ring * 2.5f;
+                    }
+                }
+
+                float distPx = Math.min(Math.abs(u - bounds[plank]) * w,
+                        Math.abs(bounds[plank + 1] - u) * w);
+                if (distPx < 1.3f) {
+                    r *= 0.56f;
+                    g *= 0.56f;
+                    b *= 0.56f;
+                } else if (distPx < 2.7f) {
+                    r *= 1.07f;
+                    g *= 1.055f;
+                    b *= 1.04f;
+                }
+
+                float light = 1.04f - 0.06f * ny;
+                float edge = Math.max(Math.abs(nx), Math.abs(ny));
+                float edgeT = Math.max(0f, (edge - 0.72f) / 0.28f);
+                light -= 0.26f * edgeT * edgeT;
+                float noise = (hash(x, y) - 0.5f) * 5f;
+                r = clamp255(r * light + noise);
+                g = clamp255(g * light + noise);
+                b = clamp255(b * light + noise * 0.8f);
+
+                pm.drawPixel(x, y, packRgba((int) r, (int) g, (int) b, 255));
+            }
+        }
+        return textureFromPixmap(pm);
     }
 
-    private float canvasCY() {
-        return (worldHeight - SCREEN_HEIGHT) * 0.5f + SCREEN_HEIGHT * 0.5f;
+    private static Texture createGlowTexture() {
+        int size = 128;
+        Pixmap pm = new Pixmap(size, size, Pixmap.Format.RGBA8888);
+        for (int y = 0; y < size; y++) {
+            float dy = (y + 0.5f) / size * 2f - 1f;
+            for (int x = 0; x < size; x++) {
+                float dx = (x + 0.5f) / size * 2f - 1f;
+                float d = Math.min(1f, (float) Math.sqrt(dx * dx + dy * dy));
+                float a = 1f - d;
+                a = a * a * (3f - 2f * a);
+                pm.drawPixel(x, y, packRgba(255, 255, 255, (int) (a * 255f)));
+            }
+        }
+        return textureFromPixmap(pm);
     }
 
-    private float canvasLeft() {
-        return (worldWidth - SCREEN_WIDTH) * 0.5f;
+    private static Texture createParchmentTexture() {
+        int w = 256;
+        int h = 136;
+        float radius = 10f;
+        Pixmap pm = new Pixmap(w, h, Pixmap.Format.RGBA8888);
+        for (int y = 0; y < h; y++) {
+            float fy = y + 0.5f;
+            float t = fy / h;
+            for (int x = 0; x < w; x++) {
+                float fx = x + 0.5f;
+                float px = Math.min(fx, w - fx);
+                float py = Math.min(fy, h - fy);
+                float alpha = 1f;
+                if (px < radius && py < radius) {
+                    float ddx = radius - px;
+                    float ddy = radius - py;
+                    float d = (float) Math.sqrt(ddx * ddx + ddy * ddy);
+                    alpha = Math.max(0f, Math.min(1f, radius - d + 0.5f));
+                }
+
+                float r = 247f + (233f - 247f) * t;
+                float g = 233f + (214f - 233f) * t;
+                float b = 191f + (161f - 191f) * t;
+                float fiber = (float) (Math.sin(y * 0.55f + Math.sin(x * 0.06f) * 2.0f) * 0.5f
+                        + Math.sin(y * 1.4f + x * 0.02f) * 0.35f);
+                r += fiber * 2.0f;
+                g += fiber * 1.8f;
+                b += fiber * 1.2f;
+                float noise = (hash(x + 31, y + 17) - 0.5f) * 5f;
+                r += noise;
+                g += noise;
+                b += noise * 0.8f;
+
+                float edgeDist = Math.min(px, py);
+                float edge = Math.max(0f, 1f - edgeDist / 14f);
+                r -= edge * 10f;
+                g -= edge * 10f;
+                b -= edge * 12f;
+
+                pm.drawPixel(x, y, packRgba((int) clamp255(r), (int) clamp255(g),
+                        (int) clamp255(b), (int) (alpha * 255f)));
+            }
+        }
+        return textureFromPixmap(pm);
     }
 
-    private float canvasTop() {
-        return (worldHeight - SCREEN_HEIGHT) * 0.5f;
+    private static Texture textureFromPixmap(Pixmap pm) {
+        Texture texture = new Texture(pm);
+        texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+        pm.dispose();
+        return texture;
+    }
+
+    private static float hash(int x, int y) {
+        int n = x * 374761393 + y * 668265263;
+        n = (n ^ (n >>> 13)) * 1274126177;
+        n = n ^ (n >>> 16);
+        return (n & 0x7fffffff) / (float) Integer.MAX_VALUE;
+    }
+
+    private static float clamp255(float v) {
+        return Math.max(0f, Math.min(255f, v));
+    }
+
+    private static int packRgba(int r, int g, int b, int a) {
+        return (r << 24) | (g << 16) | (b << 8) | a;
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Utilidades de dibujo
+    // ------------------------------------------------------------------------------------
+
+    private float glY(float top) {
+        return worldHeight - top;
+    }
+
+    private Color withA(Color base, float alpha) {
+        colorTmp.set(base.r, base.g, base.b, alpha);
+        return colorTmp;
     }
 
     /**
-     * Fondo del menu original: relleno marron, prefab 332 (madera + logo) centrado, dos
-     * bisagras metalicas y las esquinas ornamentales espejadas. Si {@code scroll} es true
-     * dibuja encima el pergamino (prefab 331) de las pantallas secundarias.
+     * Inicia un lote de formas reactivando la mezcla alfa: {@link SpriteBatch#end()} desactiva
+     * GL_BLEND, asi que sin esto los colores semitransparentes de las formas saldrian opacos.
      */
-    private void drawBackground(boolean scroll) {
-        float left = canvasLeft();
-        float top = canvasTop();
-        float cx = canvasCX();
-        float cy = canvasCY();
-
-        shapes.begin(ShapeRenderer.ShapeType.Filled);
-        shapes.setColor(WOOD);
-        shapes.rect(0f, 0f, worldWidth, worldHeight);
-        if (!scroll) {
-            // Banda inferior degradada con las etiquetas de teclas. Se pinta antes de los
-            // sprites para que las esquinas metalicas del original queden por encima.
-            fillRectTop(left, top + 294f, SCREEN_WIDTH, 8f, new Color(70 / 255f, 44 / 255f, 28 / 255f, 1f));
-            fillRectTop(left, top + 302f, SCREEN_WIDTH, 6f, new Color(45 / 255f, 20 / 255f, 8 / 255f, 1f));
-            fillRectTop(left, top + 308f, SCREEN_WIDTH, 12f, FOOTER);
-        }
-        shapes.end();
-
-        batch.begin();
-        if (spriteDrawer != null) {
-            spriteDrawer.draw(batch, 332, cx, cy);
-            spriteDrawer.draw(batch, 15, left + 33f, top + 85f);
-            spriteDrawer.draw(batch, 15, left + 33f, top + 235f);
-            spriteDrawer.drawFlippedY(batch, 12, left + 198f, top + 35f);
-            spriteDrawer.draw(batch, 12, left + 197f, top + 271f);
-            if (scroll) {
-                spriteDrawer.draw(batch, 331, cx, cy);
-            }
-        }
-        batch.end();
-
-        if (!scroll) {
-            shapes.begin(ShapeRenderer.ShapeType.Filled);
-            // Marco del panel (mismos colores que n.a(): 0x371909 y 0x55270f).
-            strokeRect(left + 3f, top + 3f, 209f, 300f, 2f, WOOD_DARK);
-            strokeRect(left + 6f, top + 6f, 203f, 294f, 1f, WOOD_MID);
-            shapes.end();
-        }
+    private void beginShapes() {
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        shapes.begin(ShapeType.Filled);
     }
 
-    private void fillRectTop(float x, float top, float w, float h, Color color) {
+    /** Marca de verificacion dibujada con formas (las fuentes no traen el glifo ✓). */
+    private void drawCheckMark(float cx, float centerTop, float size, float thickness, Color color) {
+        float cy = glY(centerTop);
+        float x0 = cx - size * 0.55f;
+        float y0 = cy + size * 0.05f;
+        float x1 = cx - size * 0.12f;
+        float y1 = cy - size * 0.42f;
+        float x2 = cx + size * 0.60f;
+        float y2 = cy + size * 0.50f;
+        shapes.setColor(color);
+        shapes.rectLine(x0, y0, x1, y1, thickness);
+        shapes.rectLine(x1, y1, x2, y2, thickness);
+        float r = thickness * 0.5f;
+        shapes.circle(x0, y0, r, 8);
+        shapes.circle(x1, y1, r, 8);
+        shapes.circle(x2, y2, r, 8);
+    }
+
+    private void rectTop(float x, float top, float w, float h, Color color) {
         shapes.setColor(color);
         shapes.rect(x, worldHeight - top - h, w, h);
     }
 
-    private void strokeRect(float x, float top, float w, float h, float thickness, Color color) {
+    private void lineTop(float x1, float top1, float x2, float top2, float thickness, Color color) {
         shapes.setColor(color);
-        // Arriba y abajo.
+        shapes.rectLine(x1, worldHeight - top1, x2, worldHeight - top2, thickness);
+    }
+
+    private void strokeRectTop(float x, float top, float w, float h, float thickness, Color color) {
+        shapes.setColor(color);
+        float bottom = worldHeight - top - h;
         shapes.rect(x, worldHeight - top - thickness, w, thickness);
-        shapes.rect(x, worldHeight - top - h, w, thickness);
-        // Izquierda y derecha.
-        shapes.rect(x, worldHeight - top - h, thickness, h);
-        shapes.rect(x + w - thickness, worldHeight - top - h, thickness, h);
+        shapes.rect(x, bottom, w, thickness);
+        shapes.rect(x, bottom, thickness, h);
+        shapes.rect(x + w - thickness, bottom, thickness, h);
+    }
+
+    /**
+     * Rectangulo redondeado sin solapes internos (los rectangulos y las esquinas son
+     * disjuntos), de modo que los colores con alfa no se oscurecen en las uniones.
+     */
+    private void fillRoundRectTop(float x, float top, float w, float h, float radius, Color color) {
+        float r = Math.min(radius, Math.min(w, h) * 0.5f);
+        if (r <= 0f) {
+            rectTop(x, top, w, h, color);
+            return;
+        }
+        shapes.setColor(color);
+        float bottom = worldHeight - top - h;
+        // Columna central y franjas laterales.
+        shapes.rect(x + r, bottom, w - 2f * r, h);
+        shapes.rect(x, bottom + r, r, h - 2f * r);
+        shapes.rect(x + w - r, bottom + r, r, h - 2f * r);
+        // Esquinas: cuartos de circulo en abanico.
+        int seg = 8;
+        fillQuarterCircle(x + w - r, bottom + h - r, r, 0f, (float) Math.PI * 0.5f, seg);
+        fillQuarterCircle(x + r, bottom + h - r, r, (float) Math.PI * 0.5f, (float) Math.PI, seg);
+        fillQuarterCircle(x + r, bottom + r, r, (float) Math.PI, (float) Math.PI * 1.5f, seg);
+        fillQuarterCircle(x + w - r, bottom + r, r, (float) Math.PI * 1.5f,
+                (float) Math.PI * 2f, seg);
+    }
+
+    private void fillQuarterCircle(float cx, float cy, float r, float a0, float a1, int segments) {
+        float px = cx + (float) Math.cos(a0) * r;
+        float py = cy + (float) Math.sin(a0) * r;
+        for (int i = 1; i <= segments; i++) {
+            float a = a0 + (a1 - a0) * i / segments;
+            float nx = cx + (float) Math.cos(a) * r;
+            float ny = cy + (float) Math.sin(a) * r;
+            shapes.triangle(cx, cy, px, py, nx, ny);
+            px = nx;
+            py = ny;
+        }
+    }
+
+    private void fillRoundGradientTop(float x, float top, float w, float h, float radius,
+                                      Color topColor, Color bottomColor) {
+        float r = Math.min(radius, Math.min(w, h) * 0.5f);
+        int strips = Math.max(8, Math.min(48, (int) Math.ceil(h)));
+        for (int i = 0; i < strips; i++) {
+            float t0 = i / (float) strips;
+            float t1 = (i + 1) / (float) strips;
+            float ya = top + h * t0;
+            float yb = top + h * t1;
+            float mid = (ya + yb) * 0.5f - top;
+            float inset = 0f;
+            if (mid < r) {
+                float d = r - mid;
+                inset = r - (float) Math.sqrt(Math.max(0f, r * r - d * d));
+            } else if (h - mid < r) {
+                float d = r - (h - mid);
+                inset = r - (float) Math.sqrt(Math.max(0f, r * r - d * d));
+            }
+            float t = (t0 + t1) * 0.5f;
+            shapes.setColor(
+                    topColor.r + (bottomColor.r - topColor.r) * t,
+                    topColor.g + (bottomColor.g - topColor.g) * t,
+                    topColor.b + (bottomColor.b - topColor.b) * t,
+                    topColor.a + (bottomColor.a - topColor.a) * t);
+            shapes.rect(x + inset, worldHeight - yb, w - 2f * inset, yb - ya);
+        }
+    }
+
+    private void strokeRoundRectTop(float x, float top, float w, float h, float radius,
+                                    float thickness, Color color) {
+        float r = Math.min(radius, Math.min(w, h) * 0.5f);
+        shapes.setColor(color);
+        float x0 = x;
+        float x1 = x + w;
+        float yTop = worldHeight - top;
+        float yBot = worldHeight - top - h;
+        shapes.rectLine(x0 + r, yTop, x1 - r, yTop, thickness);
+        shapes.rectLine(x0 + r, yBot, x1 - r, yBot, thickness);
+        shapes.rectLine(x0, yTop - r, x0, yBot + r, thickness);
+        shapes.rectLine(x1, yTop - r, x1, yBot + r, thickness);
+        int seg = 6;
+        arcStroke(x0 + r, yTop - r, r, (float) Math.PI * 0.5f, (float) Math.PI, seg, thickness);
+        arcStroke(x1 - r, yTop - r, r, 0f, (float) Math.PI * 0.5f, seg, thickness);
+        arcStroke(x0 + r, yBot + r, r, (float) Math.PI, (float) Math.PI * 1.5f, seg, thickness);
+        arcStroke(x1 - r, yBot + r, r, (float) Math.PI * 1.5f, (float) Math.PI * 2f, seg, thickness);
+    }
+
+    private void arcStroke(float cx, float cy, float r, float a0, float a1, int segments,
+                           float thickness) {
+        float px = cx + (float) Math.cos(a0) * r;
+        float py = cy + (float) Math.sin(a0) * r;
+        for (int i = 1; i <= segments; i++) {
+            float a = a0 + (a1 - a0) * i / segments;
+            float nx = cx + (float) Math.cos(a) * r;
+            float ny = cy + (float) Math.sin(a) * r;
+            shapes.rectLine(px, py, nx, ny, thickness);
+            px = nx;
+            py = ny;
+        }
+    }
+
+    private void diamondTop(float centerX, float top, float half, Color color) {
+        shapes.setColor(color);
+        float cy = worldHeight - top;
+        shapes.triangle(centerX, cy + half, centerX + half, cy, centerX, cy - half);
+        shapes.triangle(centerX, cy + half, centerX - half, cy, centerX, cy - half);
+    }
+
+    private float textWidth(BitmapFont font, float actualScale, String text) {
+        font.getData().setScale(actualScale);
+        layout.setText(font, text);
+        return layout.width;
+    }
+
+    private void text(BitmapFont font, float actualScale, Color color, String value,
+                      float x, float baselineTop) {
+        font.getData().setScale(actualScale);
+        font.setColor(color);
+        // BitmapFont.draw coloca el texto desde la parte superior de la linea; se suma el
+        // ascendente para que baselineTop sea la linea base (fondo de las mayusculas).
+        font.draw(batch, value, x, worldHeight - baselineTop + font.getAscent());
+    }
+
+    private void textCentered(BitmapFont font, float actualScale, Color color, String value,
+                              float centerX, float baselineTop) {
+        float w = textWidth(font, actualScale, value);
+        text(font, actualScale, color, value, centerX - w * 0.5f, baselineTop);
+    }
+
+    private void textRight(BitmapFont font, float actualScale, Color color, String value,
+                           float rightX, float baselineTop) {
+        float w = textWidth(font, actualScale, value);
+        text(font, actualScale, color, value, rightX - w, baselineTop);
+    }
+
+    private List<String> wrapLines(BitmapFont font, float actualScale, String value,
+                                   float maxWidth) {
+        font.getData().setScale(actualScale);
+        List<String> lines = new ArrayList<>();
+        String[] words = value.split(" ");
+        StringBuilder line = new StringBuilder();
+        for (String word : words) {
+            String candidate = line.length() == 0 ? word : line + " " + word;
+            layout.setText(font, candidate);
+            if (layout.width > maxWidth && line.length() > 0) {
+                lines.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            } else {
+                line.setLength(0);
+                line.append(candidate);
+            }
+        }
+        if (line.length() > 0) {
+            lines.add(line.toString());
+        }
+        return lines;
+    }
+
+    private float drawWrapped(BitmapFont font, float actualScale, Color color, String value,
+                              float x, float firstBaseline, float maxWidth, float pitch) {
+        List<String> lines = wrapLines(font, actualScale, value, maxWidth);
+        float y = firstBaseline;
+        for (String line : lines) {
+            text(font, actualScale, color, line, x, y);
+            y += pitch;
+        }
+        return y - pitch;
+    }
+
+    private float drawWrappedCentered(BitmapFont font, float actualScale, Color color,
+                                      String value, float centerX, float firstBaseline,
+                                      float maxWidth, float pitch) {
+        List<String> lines = wrapLines(font, actualScale, value, maxWidth);
+        float y = firstBaseline;
+        for (String line : lines) {
+            textCentered(font, actualScale, color, line, centerX, y);
+            y += pitch;
+        }
+        return y - pitch;
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Fondo: tablero de madera, marco, esquinas metalicas y bisagras
+    // ------------------------------------------------------------------------------------
+
+    private void drawBoardBackground() {
+        beginShapes();
+        shapes.setColor(WOOD_BG);
+        shapes.rect(0f, 0f, worldWidth, worldHeight);
+        shapes.end();
+
+        batch.begin();
+        batch.setColor(WHITE);
+        batch.draw(woodTexture, boardLeft, glY(boardBottom), boardW, boardH);
+        batch.end();
+
+        beginShapes();
+        strokeRectTop(boardLeft, boardTop, boardW, boardH, 3f, WOOD_DARK);
+        strokeRectTop(boardLeft + 3.5f, boardTop + 3.5f, boardW - 7f, boardH - 7f, 1f,
+                withA(WOOD_LIGHT, 0.35f));
+        rectTop(boardLeft + 5f, boardTop + 5f, boardW - 10f, 1f, withA(CREAM, 0.10f));
+        // Franja inferior para las pistas de teclas.
+        shapes.setColor(0.105f, 0.043f, 0.016f, 0.62f);
+        shapes.rect(boardLeft + 4f, glY(boardBottom - 4f), boardW - 8f,
+                (boardBottom - 4f) - footerTop);
+        rectTop(boardLeft + 4f, footerTop, boardW - 8f, 1f, withA(CREAM, 0.16f));
+        shapes.end();
+
+        batch.begin();
+        batch.setColor(WHITE);
+        float cornerScale = 1.0f;
+        float cornerW = 67f * cornerScale;
+        float cornerH = 69f * cornerScale;
+        drawCorner(12, boardLeft + 1f, boardTop + 1f, cornerScale, -1f, -1f);
+        drawCorner(12, boardRight - 1f - cornerW, boardTop + 1f, cornerScale, 1f, -1f);
+        drawCorner(12, boardLeft + 1f, boardBottom - 1f - cornerH, cornerScale, -1f, 1f);
+        drawCorner(12, boardRight - 1f - cornerW, boardBottom - 1f - cornerH, cornerScale, 1f, 1f);
+
+        float hingeScale = 0.78f;
+        float hingeXLeft = boardLeft + 24f;
+        float hingeXRight = boardRight - 24f;
+        float hingeYTop = boardTop + 76f;
+        float hingeYBottom = boardBottom - 76f;
+        spriteDrawer.drawCentered(batch, 15, hingeXLeft, hingeYTop, hingeScale, hingeScale);
+        spriteDrawer.drawCentered(batch, 15, hingeXLeft, hingeYBottom, hingeScale, hingeScale);
+        spriteDrawer.drawCentered(batch, 15, hingeXRight, hingeYTop, -hingeScale, hingeScale);
+        spriteDrawer.drawCentered(batch, 15, hingeXRight, hingeYBottom, -hingeScale, hingeScale);
+        batch.setColor(WHITE);
+        batch.end();
+    }
+
+    private void drawCorner(int spriteId, float left, float top, float scale,
+                            float flipX, float flipY) {
+        float w = 67f * scale;
+        float h = 69f * scale;
+        spriteDrawer.drawCentered(batch, spriteId, left + w * 0.5f, top + h * 0.5f,
+                flipX * scale, flipY * scale);
+    }
+
+    private void drawTitleOrnaments(String title) {
+        float w = textWidth(titleFont, TITLE_SIZE * titleBase, title);
+        float cy = cardTop + 24f;
+        float gap = 12f;
+        float leftEnd = worldWidth * 0.5f - w * 0.5f - gap;
+        float rightStart = worldWidth * 0.5f + w * 0.5f + gap;
+        float len = Math.min(72f, cardW * 0.5f - w * 0.5f - 26f);
+        if (len <= 16f) {
+            return;
+        }
+        beginShapes();
+        lineTop(leftEnd - len, cy, leftEnd - 7f, cy, 1.4f, withA(WOOD_LIGHT, 0.55f));
+        lineTop(rightStart + 7f, cy, rightStart + len, cy, 1.4f, withA(WOOD_LIGHT, 0.55f));
+        diamondTop(leftEnd - 3f, cy, 3.2f, withA(ORANGE, 0.9f));
+        diamondTop(rightStart + 3f, cy, 3.2f, withA(ORANGE, 0.9f));
+        shapes.end();
+    }
+
+    private void drawCardTitle(String title) {
+        batch.begin();
+        textCentered(titleFont, TITLE_SIZE * titleBase, ORANGE, title,
+                worldWidth * 0.5f, cardTop + 32f);
+        batch.end();
+    }
+
+    private void drawCard() {
+        beginShapes();
+        fillRoundRectTop(cardX + 3f, cardTop + 4f, cardW, cardH, 16f,
+                withA(BLACK, 0.32f));
+        shapes.end();
+
+        batch.begin();
+        batch.setColor(WHITE);
+        batch.draw(parchmentTexture, cardX, glY(cardBottom), cardW, cardH);
+        batch.end();
+
+        beginShapes();
+        strokeRoundRectTop(cardX, cardTop, cardW, cardH, 18f, 2.4f, WOOD_DARK);
+        strokeRoundRectTop(cardX + 3.5f, cardTop + 3.5f, cardW - 7f, cardH - 7f, 15f, 1f,
+                withA(WOOD_LIGHT, 0.85f));
+        shapes.end();
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Pistas de teclado del pie
+    // ------------------------------------------------------------------------------------
+
+    private float hintKeyWidth(String key) {
+        return Math.max(20f, textWidth(displayFont, HINT_KEY_SIZE * displayBase, key) + 12f);
+    }
+
+    private float hintWidth(Hint hint) {
+        return hintKeyWidth(hint.key) + 6f
+                + textWidth(displayFont, HINT_LABEL_SIZE * displayBase, hint.label);
+    }
+
+    private float drawHintLeft(float x, float centerY, Hint hint, Color labelColor) {
+        float keyW = hintKeyWidth(hint.key);
+        beginShapes();
+        fillRoundRectTop(x, centerY - 8f, keyW, 16f, 5f, withA(WOOD_DEEP, 0.82f));
+        strokeRoundRectTop(x, centerY - 8f, keyW, 16f, 5f, 1f, withA(CREAM, 0.32f));
+        shapes.end();
+        batch.begin();
+        textCentered(displayFont, HINT_KEY_SIZE * displayBase, ORANGE, hint.key,
+                x + keyW * 0.5f, centerY + 3.2f);
+        text(displayFont, HINT_LABEL_SIZE * displayBase, labelColor, hint.label,
+                x + keyW + 6f, centerY + 3.5f);
+        batch.end();
+        return x + keyW + 6f
+                + textWidth(displayFont, HINT_LABEL_SIZE * displayBase, hint.label);
+    }
+
+    private float drawHintRight(float rightX, float centerY, Hint hint, Color labelColor) {
+        float total = hintWidth(hint);
+        drawHintLeft(rightX - total, centerY, hint, labelColor);
+        return rightX - total;
+    }
+
+    private void drawFooter(Hint[] leftHints, Hint[] rightHints, Color labelColor) {
+        float centerY = (footerTop + boardBottom) * 0.5f - 1f;
+        float x = boardLeft + 74f;
+        for (Hint hint : leftHints) {
+            x = drawHintLeft(x, centerY, hint, labelColor) + 14f;
+        }
+        float right = boardRight - 74f;
+        for (int i = rightHints.length - 1; i >= 0; i--) {
+            right = drawHintRight(right, centerY, rightHints[i], labelColor) - 14f;
+        }
     }
 
     // ------------------------------------------------------------------------------------
@@ -432,21 +1231,132 @@ public final class MenuScreen implements Screen {
     // ------------------------------------------------------------------------------------
 
     private void drawMain() {
-        drawBackground(false);
+        computeMainLayout();
+        drawBoardBackground();
 
+        int completed = Math.min(levels.size(), ProgressStore.completedCount());
+        float progress = levels.isEmpty() ? 0f : completed / (float) levels.size();
+        float plaqueX = mainLogoCx - mainPlaqueW * 0.5f;
+
+        // Resplandor calido detras del logo.
         batch.begin();
+        batch.setColor(1f, 0.68f, 0.30f, 0.24f);
+        batch.draw(glowTexture, mainLogoCx - 170f, glY(mainLogoCy + 110f), 340f, 220f);
+        batch.setColor(WHITE);
+        batch.end();
+
+        float pulse = 0.5f + 0.5f * (float) Math.sin(time * 4.2f);
+        float rowFactor = Math.max(0.62f, Math.min(1f, mainRowH / 30f));
+
+        beginShapes();
+        // Panel lateral de opciones.
+        fillRoundRectTop(mainPanelX, mainPanelTop, mainPanelW, mainPanelH, 15f,
+                withA(WOOD_DEEP, 0.60f));
+        strokeRoundRectTop(mainPanelX, mainPanelTop, mainPanelW, mainPanelH, 15f, 1.2f,
+                withA(WOOD_LIGHT, 0.44f));
+
+        // Placa de progreso bajo el logo.
+        fillRoundRectTop(plaqueX, mainPlaqueTop, mainPlaqueW, mainPlaqueH, 13f,
+                withA(WOOD_DEEP, 0.76f));
+        strokeRoundRectTop(plaqueX, mainPlaqueTop, mainPlaqueW, mainPlaqueH, 13f, 1.1f,
+                withA(ORANGE_LIGHT, 0.42f));
+        fillRoundRectTop(plaqueX + 5f, mainBarTop, mainPlaqueW - 10f, mainBarH,
+                mainBarH * 0.5f, withA(WOOD_BG, 0.80f));
+        if (progress > 0f) {
+            fillRoundRectTop(plaqueX + 5f, mainBarTop, (mainPlaqueW - 10f) * progress,
+                    mainBarH, mainBarH * 0.5f, ORANGE);
+        }
+
+        // Filas.
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
-            float baseline = MAIN_FIRST_BASELINE + i * MAIN_PITCH;
-            boolean isSelected = i == selected;
-            Color color = row.danger ? DANGER : (isSelected ? ORANGE : CREAM);
-            float width = measureOutlinedCentered(row.label, baseline, LABEL_SCALE, color);
-            if (isSelected) {
-                drawSelectionArrows(canvasCX(), baseline - 9.5f, width);
+            float top = mainRowFirstTop + i * mainRowPitch;
+            if (i == selected) {
+                fillRoundRectTop(mainRowX - 2.5f, top - 2.5f, mainRowW + 5f, mainRowH + 5f,
+                        12f, withA(ORANGE, 0.12f + 0.08f * pulse));
+                fillRoundGradientTop(mainRowX, top, mainRowW, mainRowH, 9f,
+                        ORANGE_LIGHT, ORANGE_DEEP);
+                strokeRoundRectTop(mainRowX, top, mainRowW, mainRowH, 9f, 1.4f,
+                        withA(WOOD_DARK, 0.95f));
+                fillRoundRectTop(mainRowX + 12f, top + 2.4f, mainRowW - 24f, 1.8f, 0.9f,
+                        withA(CREAM_BRIGHT, 0.16f));
+            } else {
+                fillRoundRectTop(mainRowX, top, mainRowW, mainRowH, 9f,
+                        withA(WOOD_DEEP, 0.56f));
+                strokeRoundRectTop(mainRowX, top, mainRowW, mainRowH, 9f, 1f,
+                        withA(WOOD_LIGHT, 0.42f));
             }
         }
-        drawSoftkeys("Aceptar", "Salir");
-        drawToast();
+        shapes.end();
+
+        batch.begin();
+        batch.setColor(WHITE);
+        float bob = (float) Math.sin(time * 1.5f) * 2f;
+        spriteDrawer.drawCentered(batch, 11, mainLogoCx, mainLogoCy + bob,
+                mainLogoScale, mainLogoScale);
+
+        // Contenido de la placa de progreso (huevo + texto).
+        String progressText = completed + " / " + levels.size() + " niveles";
+        float textScale = 0.68f * displayBase;
+        float textW = textWidth(displayFont, textScale, progressText);
+        float iconScale = 0.78f;
+        float iconW = 23f * iconScale;
+        float gap = 5f;
+        float groupX = mainLogoCx - (iconW + gap + textW) * 0.5f;
+        float plaqueCenterY = mainPlaqueTop + mainPlaqueH * 0.5f;
+        spriteDrawer.drawCentered(batch, 208, groupX + iconW * 0.5f, plaqueCenterY,
+                iconScale, iconScale);
+        text(displayFont, textScale, CREAM, progressText, groupX + iconW + gap,
+                plaqueCenterY + 3.4f);
+
+        // Etiquetas de las filas.
+        float rowTextScale = ROW_SIZE * rowFactor * displayBase;
+        float arrowScale = Math.max(0.8f, 1.15f * rowFactor);
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            float top = mainRowFirstTop + i * mainRowPitch;
+            boolean isSelected = i == selected;
+            Color color = isSelected ? CREAM_BRIGHT : CREAM;
+            textCentered(displayFont, rowTextScale, color, row.label,
+                    mainRowX + mainRowW * 0.5f, top + mainRowH * 0.5f + 4.2f * rowFactor);
+            if (isSelected) {
+                float cy = top + mainRowH * 0.5f;
+                float arrowPulse = pulse * 1.8f;
+                spriteDrawer.drawCentered(batch, 2, mainRowX - 12f - arrowPulse, cy,
+                        arrowScale, arrowScale);
+                spriteDrawer.drawCentered(batch, 326, mainRowX + mainRowW + 12f + arrowPulse, cy,
+                        arrowScale, arrowScale);
+            }
+        }
+        batch.end();
+
+        drawFooter(FOOTER_MAIN_LEFT, FOOTER_MAIN_RIGHT, CREAM);
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Dibujo: aviso flotante
+    // ------------------------------------------------------------------------------------
+
+    private void drawToast() {
+        float elapsed = TOAST_DURATION - toastTimer;
+        float alpha = Math.min(1f, elapsed / 0.12f) * Math.min(1f, toastTimer / 0.35f);
+        alpha = Math.max(0f, Math.min(1f, alpha));
+        float textScale = 0.72f * displayBase;
+        float textW = textWidth(displayFont, textScale, toast);
+        float pillW = Math.max(86f, textW + 30f);
+        float pillH = 22f;
+        float x = (worldWidth - pillW) * 0.5f;
+        float top = boardTop + 2f;
+
+        beginShapes();
+        fillRoundRectTop(x, top, pillW, pillH, 11f, withA(WOOD_DEEP, 0.94f * alpha));
+        strokeRoundRectTop(x, top, pillW, pillH, 11f, 1.2f, withA(ORANGE, 0.75f * alpha));
+        shapes.end();
+
+        batch.begin();
+        Color c = new Color(ORANGE.r, ORANGE.g, ORANGE.b, alpha);
+        textCentered(displayFont, textScale, c, toast, worldWidth * 0.5f,
+                top + pillH * 0.5f + 3.4f);
         batch.end();
     }
 
@@ -455,47 +1365,70 @@ public final class MenuScreen implements Screen {
     // ------------------------------------------------------------------------------------
 
     private void drawConfig() {
-        drawBackground(true);
-        shapes.begin(ShapeRenderer.ShapeType.Filled);
+        computeConfigLayout();
+        drawBoardBackground();
+        drawCard();
+        drawTitleOrnaments("Configuraci\u00f3n");
+        drawCardTitle("Configuraci\u00f3n");
+
+        float pulse = 0.5f + 0.5f * (float) Math.sin(time * 4.2f);
+        float arrowPulse = pulse * 2.4f;
+        float step = configRowH + configGap;
+        float pillW = 104f;
+        float pillH = 19f;
+        float pillRight = configX + configW - 2f;
+        float pillX = pillRight - pillW;
+
+        beginShapes();
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            float top = configFirstTop + i * step;
+            boolean isSelected = i == selected;
+            if (isSelected) {
+                fillRoundRectTop(configX - 8f, top - 2f, configW + 16f, configRowH + 4f, 10f,
+                        withA(ORANGE, 0.14f + 0.07f * pulse));
+                strokeRoundRectTop(configX - 8f, top - 2f, configW + 16f, configRowH + 4f, 10f,
+                        1.2f, withA(ORANGE, 0.85f));
+            }
+            if (!isSelected && i < rows.size() - 1) {
+                lineTop(configX, top + configRowH + configGap * 0.5f, configX + configW,
+                        top + configRowH + configGap * 0.5f, 1f, withA(BROWN_LIGHT, 0.30f));
+            }
+            if (row.value != null && !row.value.isEmpty()) {
+                float pillTop = top + (configRowH - pillH) * 0.5f;
+                fillRoundRectTop(pillX, pillTop, pillW, pillH, pillH * 0.5f,
+                        withA(WOOD_DEEP, isSelected ? 0.90f : 0.74f));
+                strokeRoundRectTop(pillX, pillTop, pillW, pillH, pillH * 0.5f, 1f,
+                        withA(isSelected ? ORANGE_LIGHT : WOOD_LIGHT, isSelected ? 0.9f : 0.42f));
+            }
+        }
         shapes.end();
 
         batch.begin();
-        drawTitle("Configuración");
-
+        float labelScale = 0.88f * bodyBoldBase;
+        float valueScale = 0.72f * displayBase;
         for (int i = 0; i < rows.size(); i++) {
             Row row = rows.get(i);
-            float baseline = CONFIG_FIRST_BASELINE + i * CONFIG_PITCH;
+            float top = configFirstTop + i * step;
             boolean isSelected = i == selected;
-            Color color = row.danger ? DANGER : (isSelected ? ORANGE : INK);
-
-            font.getData().setScale(LABEL_SCALE * textScale);
-            font.setColor(color);
-            font.draw(batch, row.label, canvasLeft() + 30f, worldHeight - baseline);
+            float centerY = top + configRowH * 0.5f;
+            Color labelColor = row.danger ? DANGER : INK;
+            text(bodyBoldFont, labelScale, labelColor, row.label, configX + 4f, centerY + 4.4f);
 
             if (row.value != null && !row.value.isEmpty()) {
-                font.getData().setScale(BODY_SCALE * textScale);
-                font.setColor(isSelected ? ORANGE : BROWN_TEXT);
-                layout.setText(font, row.value);
-                font.draw(batch, layout, canvasLeft() + SCREEN_WIDTH - 30f - layout.width,
-                        worldHeight - baseline);
+                textCentered(displayFont, valueScale, isSelected ? CREAM_BRIGHT : CREAM,
+                        row.value, pillX + pillW * 0.5f, centerY + 3.8f);
             }
-
             if (isSelected) {
-                float cy = baseline - 4.5f;
-                float pulse = 2f * (0.5f + 0.5f * (float) Math.sin(time * 5.5f));
-                if (spriteDrawer != null) {
-                    spriteDrawer.draw(batch, 2, canvasLeft() + 19f - pulse, cy);
-                    spriteDrawer.draw(batch, 326, canvasLeft() + SCREEN_WIDTH - 19f + pulse, cy);
-                }
+                spriteDrawer.drawCentered(batch, 2, configX - 22f - arrowPulse, centerY,
+                        0.85f, 0.85f);
+                spriteDrawer.drawCentered(batch, 326, configX + configW + 22f + arrowPulse,
+                        centerY, 0.85f, 0.85f);
             }
         }
-
-        font.getData().setScale(SMALL_SCALE * textScale);
-        font.setColor(BROWN_TEXT);
-        drawCenteredLine("◀ ▶ cambiar valor    ENTER aceptar", 252f);
-        drawSoftkeys(null, "Volver");
-        drawToast();
         batch.end();
+
+        drawFooter(FOOTER_CONFIG_LEFT, FOOTER_CONFIG_RIGHT, CREAM);
     }
 
     // ------------------------------------------------------------------------------------
@@ -503,135 +1436,264 @@ public final class MenuScreen implements Screen {
     // ------------------------------------------------------------------------------------
 
     private void drawLevelSelect() {
-        drawBackground(true);
+        computeLevelLayout();
+        drawBoardBackground();
+        drawCard();
+        drawTitleOrnaments("Elige nivel");
+        drawCardTitle("Elige nivel");
 
-        batch.begin();
-        drawTitle("Elige nivel");
-
-        font.getData().setScale(LABEL_SCALE * textScale);
-        for (int i = 0; i < CHAPTER_TABS.length; i++) {
-            font.setColor(i == chapter ? ORANGE : BROWN_TEXT);
-            float x = chapterTabX(i);
-            layout.setText(font, CHAPTER_TABS[i]);
-            font.draw(batch, layout, x - layout.width * 0.5f, worldHeight - 72f);
-        }
+        String[] tabLabels = {"Cap. 1", "Cap. 2", "Cap. 3", "Extra"};
+        float pulse = 0.5f + 0.5f * (float) Math.sin(time * 4.2f);
+        float arrowPulse = pulse * 2.2f;
 
         int[] group = chapterLevels(chapter);
-        float rowX = canvasLeft() + 30f;
-        for (int i = 0; i < group.length; i++) {
-            int index = group[i];
-            float baseline = 104f + i * 22f;
-            boolean active = index == levelIndex;
-            boolean completed = ProgressStore.isCompleted(levels.get(index));
-            Color color = active ? ORANGE : INK;
+        boolean completed = ProgressStore.isCompleted(levels.get(levelIndex));
+        String timeText = completed
+                ? ProgressStore.formatTime(ProgressStore.bestTime(levels.get(levelIndex)))
+                : "\u2014";
 
-            font.getData().setScale(BODY_SCALE * textScale);
-            font.setColor(color);
-            String name = String.format(Locale.ROOT, "%02d  ", index + 1) + levelName(index);
-            font.draw(batch, name, rowX + 8f, worldHeight - baseline);
-
-            font.getData().setScale(SMALL_SCALE * textScale);
-            font.setColor(active ? ORANGE : BROWN_TEXT);
-            String best = completed
-                    ? ProgressStore.formatTime(ProgressStore.bestTime(levels.get(index)))
-                    : "—";
-            layout.setText(font, best);
-            font.draw(batch, layout, canvasLeft() + SCREEN_WIDTH - 32f - layout.width,
-                    worldHeight - baseline);
-
+        beginShapes();
+        // Pestanas de capitulo.
+        for (int i = 0; i < CHAPTER_TABS.length; i++) {
+            float tx = levelTabsLeft + i * (LEVEL_TAB_W + LEVEL_TAB_GAP);
+            boolean active = i == chapter;
             if (active) {
-                float cy = baseline - 4.5f;
-                float pulse = 2f * (0.5f + 0.5f * (float) Math.sin(time * 5.5f));
-                if (spriteDrawer != null) {
-                    spriteDrawer.draw(batch, 2, canvasLeft() + 16f - pulse, cy);
-                    spriteDrawer.draw(batch, 326, canvasLeft() + SCREEN_WIDTH - 16f + pulse, cy);
-                }
+                fillRoundRectTop(tx - 2f, levelTabTop - 2f, LEVEL_TAB_W + 4f,
+                        LEVEL_TAB_H + 4f, 13f, withA(ORANGE, 0.14f + 0.06f * pulse));
+                fillRoundGradientTop(tx, levelTabTop, LEVEL_TAB_W, LEVEL_TAB_H, 11f,
+                        ORANGE_LIGHT, ORANGE_DEEP);
+                strokeRoundRectTop(tx, levelTabTop, LEVEL_TAB_W, LEVEL_TAB_H, 11f, 1.4f,
+                        withA(WOOD_DARK, 0.95f));
+            } else {
+                fillRoundRectTop(tx, levelTabTop, LEVEL_TAB_W, LEVEL_TAB_H, 11f,
+                        withA(WOOD_DEEP, 0.13f));
+                strokeRoundRectTop(tx, levelTabTop, LEVEL_TAB_W, LEVEL_TAB_H, 11f, 1.1f,
+                        withA(BROWN_LIGHT, 0.65f));
             }
         }
 
-        font.getData().setScale(SMALL_SCALE * textScale);
-        font.setColor(BROWN_TEXT);
-        drawCenteredLine("◀ ▶ capítulo    ▲ ▼ nivel    ENTER jugar", 262f);
-        drawCenteredLine(ProgressStore.completedCount() + " / " + levels.size() + " completados",
-                278f);
-        drawSoftkeys(null, "Volver");
-        drawToast();
-        batch.end();
-    }
+        // Lista de niveles del capitulo.
+        for (int i = 0; i < group.length; i++) {
+            int index = group[i];
+            float top = levelListTop + i * levelListPitch;
+            boolean active = index == levelIndex;
+            boolean done = ProgressStore.isCompleted(levels.get(index));
+            if (active) {
+                fillRoundRectTop(levelListX - 2f, top - 2f, levelListW + 4f,
+                        LEVEL_ROW_H + 4f, 11f, withA(ORANGE, 0.12f + 0.06f * pulse));
+                fillRoundGradientTop(levelListX, top, levelListW, LEVEL_ROW_H, 9f,
+                        ORANGE_LIGHT, ORANGE_DEEP);
+                strokeRoundRectTop(levelListX, top, levelListW, LEVEL_ROW_H, 9f, 1.4f,
+                        withA(WOOD_DARK, 0.95f));
+            } else {
+                fillRoundRectTop(levelListX, top, levelListW, LEVEL_ROW_H, 9f,
+                        withA(WOOD_DEEP, 0.08f));
+                strokeRoundRectTop(levelListX, top, levelListW, LEVEL_ROW_H, 9f, 1f,
+                        withA(BROWN_LIGHT, 0.45f));
+            }
+            if (done) {
+                drawCheckMark(levelListX + levelListW - 17f, top + LEVEL_ROW_H * 0.5f,
+                        5.2f, 2.0f, active ? CREAM_BRIGHT : GREEN_DEEP);
+            }
+        }
 
-    private float chapterTabX(int index) {
-        return canvasCX() + (index - 1.5f) * 46f;
+        // Tarjeta de detalle a la derecha.
+        fillRoundRectTop(levelDetailX, levelDetailTop, levelDetailW, levelDetailH, 12f,
+                withA(WOOD_DEEP, 0.13f));
+        strokeRoundRectTop(levelDetailX, levelDetailTop, levelDetailW, levelDetailH, 12f, 1.2f,
+                withA(BROWN_LIGHT, 0.60f));
+        lineTop(levelDetailX + 14f, levelDetailTop + 78f, levelDetailX + levelDetailW - 14f,
+                levelDetailTop + 78f, 1f, withA(BROWN_LIGHT, 0.45f));
+        float statusTop = levelDetailTop + 128f;
+        float statusH = 19f;
+        if (completed) {
+            fillRoundRectTop(levelDetailX + 14f, statusTop, levelDetailW - 28f, statusH,
+                    statusH * 0.5f, withA(GREEN, 0.20f));
+            strokeRoundRectTop(levelDetailX + 14f, statusTop, levelDetailW - 28f, statusH,
+                    statusH * 0.5f, 1.1f, withA(GREEN, 0.85f));
+        } else {
+            fillRoundRectTop(levelDetailX + 14f, statusTop, levelDetailW - 28f, statusH,
+                    statusH * 0.5f, withA(WOOD_DEEP, 0.12f));
+            strokeRoundRectTop(levelDetailX + 14f, statusTop, levelDetailW - 28f, statusH,
+                    statusH * 0.5f, 1.1f, withA(BROWN_LIGHT, 0.6f));
+        }
+        shapes.end();
+
+        batch.begin();
+        // Etiquetas de pestanas.
+        float tabScale = 0.64f * displayBase;
+        for (int i = 0; i < CHAPTER_TABS.length; i++) {
+            float tx = levelTabsLeft + i * (LEVEL_TAB_W + LEVEL_TAB_GAP);
+            boolean active = i == chapter;
+            textCentered(displayFont, tabScale, active ? CREAM_BRIGHT : BROWN_TEXT,
+                    tabLabels[i], tx + LEVEL_TAB_W * 0.5f, levelTabTop + 15.3f);
+        }
+
+        // Filas de la lista.
+        float numScale = 0.70f * displayBase;
+        float nameScale = 0.68f * bodyBoldBase;
+        for (int i = 0; i < group.length; i++) {
+            int index = group[i];
+            float top = levelListTop + i * levelListPitch;
+            boolean active = index == levelIndex;
+            float centerY = top + LEVEL_ROW_H * 0.5f;
+            String number = String.format(Locale.ROOT, "%02d", index + 1);
+            text(displayFont, numScale, active ? CREAM_BRIGHT : ORANGE_DEEP,
+                    number, levelListX + 12f, centerY + 3.6f);
+            String name = fitText(bodyBoldFont, nameScale, levelName(index),
+                    levelListW - 46f - 22f);
+            text(bodyBoldFont, nameScale, active ? CREAM_BRIGHT : INK, name,
+                    levelListX + 42f, centerY + 4.2f);
+            if (active) {
+                spriteDrawer.drawCentered(batch, 2, levelListX - 11f - arrowPulse, centerY,
+                        0.78f, 0.78f);
+                spriteDrawer.drawCentered(batch, 326,
+                        levelListX + levelListW + 11f + arrowPulse, centerY, 0.78f, 0.78f);
+            }
+        }
+
+        // Contenido de la ficha de detalle.
+        float dx = levelDetailX + 14f;
+        String levelNo = "NIVEL " + String.format(Locale.ROOT, "%02d", levelIndex + 1);
+        text(displayFont, 0.62f * displayBase, ORANGE_DEEP, levelNo, dx, levelDetailTop + 24f);
+        float eggScale = 0.70f;
+        spriteDrawer.drawCentered(batch, 208, levelDetailX + levelDetailW - 22f,
+                levelDetailTop + 19f, eggScale, eggScale);
+        drawWrapped(bodyBoldFont, 0.82f * bodyBoldBase, INK, levelName(levelIndex), dx,
+                levelDetailTop + 45f, levelDetailW - 28f, 14.5f);
+        text(bodyFont, 0.56f * bodyBase, BROWN_TEXT, "Mejor tiempo", dx,
+                levelDetailTop + 95f);
+        text(displayFont, 1.0f * displayBase, completed ? ORANGE_DEEP : BROWN_LIGHT, timeText,
+                dx, levelDetailTop + 117f);
+        textCentered(displayFont, 0.58f * displayBase, completed ? GREEN_DEEP : BROWN_TEXT,
+                completed ? "Completado" : "Sin completar",
+                levelDetailX + levelDetailW * 0.5f, statusTop + statusH * 0.5f + 3.2f);
+
+        textCentered(bodyFont, 0.58f * bodyBase, BROWN_TEXT,
+                Math.min(levels.size(), ProgressStore.completedCount()) + " / " + levels.size()
+                        + " completados", worldWidth * 0.5f, cardBottom - 9f);
+        batch.end();
+
+        drawFooter(FOOTER_LEVELS_LEFT, FOOTER_LEVELS_RIGHT, CREAM);
     }
 
     // ------------------------------------------------------------------------------------
     // Dibujo: instrucciones
     // ------------------------------------------------------------------------------------
 
-    private static final String[][] INSTRUCTIONS = {
-            {
-                    "CONTROLES",
-                    "",
-                    "Mover: ◀ ▶  o  A / D",
-                    "Saltar: ESPACIO  o  ▲",
-                    "Formas: 1 normal  2 piedra  3 balón",
-                    "Cambiar forma: TAB",
-                    "Tubo: apunta con ▲ ▼ y dispara",
-                    "con ESPACIO",
-                    "",
-                    "ESC: volver al menú",
-                    "F1: aristas de colisión",
-                    "F11: pantalla completa"
-            },
-            {
-                    "OBJETIVO",
-                    "",
-                    "Recoge todos los huevos de cada nivel",
-                    "para completarlo.",
-                    "",
-                    "Sigue las flechas y evita los peligros.",
-                    "El agua frena la bola: la piedra se hunde",
-                    "y el balón flota.",
-                    "",
-                    "Los tubos te lanzan a zonas ocultas.",
-                    "Completa los 16 niveles y supera tu",
-                    "mejor tiempo."
-            }
-    };
-
     private void drawInstructions() {
-        drawBackground(true);
+        computeInstructionsLayout();
+        drawBoardBackground();
+        drawCard();
+        drawTitleOrnaments("Instrucciones");
+        drawCardTitle("Instrucciones");
+
+        beginShapes();
+        if (instructionPage == 0) {
+            float colW = (cardW - 60f - 22f) * 0.5f;
+            float rowPitch = 33f;
+            float firstTop = cardTop + 72f;
+            for (int r = 0; r < CONTROL_ROWS.length; r++) {
+                int col = r / 4;
+                int row = r % 4;
+                float kx = cardX + 30f + col * (colW + 22f);
+                float top = firstTop + row * rowPitch;
+                float keyScale = HINT_KEY_SIZE * displayBase;
+                float keyW = Math.max(34f, textWidth(displayFont, keyScale,
+                        CONTROL_ROWS[r][0]) + 16f);
+                float keyH = 21f;
+                fillRoundRectTop(kx, top, colW, 26f, 8f, withA(WOOD_DEEP, 0.055f));
+                fillRoundRectTop(kx + 5f, top + 2.5f, keyW, keyH, 6f,
+                        withA(WOOD_DEEP, 0.90f));
+                strokeRoundRectTop(kx + 5f, top + 2.5f, keyW, keyH, 6f, 1f,
+                        withA(WOOD_LIGHT, 0.55f));
+            }
+        } else {
+            float rowPitch = 29f;
+            float firstTop = cardTop + 78f;
+            for (int i = 0; i < OBJECTIVE_LINES.length; i++) {
+                float top = firstTop + i * rowPitch;
+                float cx = cardX + 48f;
+                float cy = top + 10f;
+                float radius = 10.5f;
+                shapes.setColor(ORANGE_DEEP);
+                shapes.circle(cx, glY(cy), radius, 20);
+                shapes.setColor(ORANGE_LIGHT);
+                shapes.circle(cx, glY(cy) + 1.2f, radius - 2.2f, 20);
+            }
+        }
+        // Botones de navegacion de pagina.
+        for (int side = 0; side < 2; side++) {
+            float bx = side == 0 ? instrPrevX : instrNextX;
+            boolean enabled = side == 0 ? instructionPage > 0
+                    : instructionPage < INSTRUCTION_PAGES - 1;
+            if (enabled) {
+                fillRoundGradientTop(bx, instrNavTop, instrNavSize, instrNavSize, 8f,
+                        ORANGE_LIGHT, ORANGE_DEEP);
+                strokeRoundRectTop(bx, instrNavTop, instrNavSize, instrNavSize, 8f, 1.3f,
+                        withA(WOOD_DARK, 0.95f));
+            } else {
+                fillRoundRectTop(bx, instrNavTop, instrNavSize, instrNavSize, 8f,
+                        withA(WOOD_DEEP, 0.12f));
+                strokeRoundRectTop(bx, instrNavTop, instrNavSize, instrNavSize, 8f, 1.1f,
+                        withA(BROWN_LIGHT, 0.55f));
+            }
+        }
+        shapes.end();
 
         batch.begin();
-        drawTitle("Instrucciones");
+        textCentered(displayFont, 0.62f * displayBase, ORANGE_DEEP,
+                instructionPage == 0 ? "Controles" : "Objetivo",
+                worldWidth * 0.5f, cardTop + 58f);
 
-        String[] lines = INSTRUCTIONS[instructionPage];
-        float baseline = 78f;
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i];
-            if (line.isEmpty()) {
-                baseline += 8f;
-                continue;
+        if (instructionPage == 0) {
+            float colW = (cardW - 60f - 22f) * 0.5f;
+            float rowPitch = 33f;
+            float firstTop = cardTop + 72f;
+            float keyScale = HINT_KEY_SIZE * displayBase;
+            float actionScale = 0.66f * bodyBoldBase;
+            for (int r = 0; r < CONTROL_ROWS.length; r++) {
+                int col = r / 4;
+                int row = r % 4;
+                float kx = cardX + 30f + col * (colW + 22f) + 5f;
+                float top = firstTop + row * rowPitch;
+                String key = CONTROL_ROWS[r][0];
+                String action = CONTROL_ROWS[r][1];
+                float keyW = Math.max(34f, textWidth(displayFont, keyScale, key) + 16f);
+                float keyH = 21f;
+                float centerY = top + 2.5f + keyH * 0.5f;
+                textCentered(displayFont, keyScale, ORANGE_LIGHT, key, kx + keyW * 0.5f,
+                        centerY + 3.3f);
+                text(bodyBoldFont, actionScale, INK, action, kx + keyW + 8f, centerY + 4.3f);
             }
-            font.getData().setScale(BODY_SCALE * textScale);
-            font.setColor(i == 0 ? ORANGE : INK);
-            drawCenteredLine(line, baseline);
-            baseline += 16f;
+        } else {
+            float rowPitch = 29f;
+            float firstTop = cardTop + 78f;
+            float lineScale = 0.72f * bodyBoldBase;
+            for (int i = 0; i < OBJECTIVE_LINES.length; i++) {
+                float top = firstTop + i * rowPitch;
+                float cx = cardX + 48f;
+                textCentered(displayFont, 0.62f * displayBase, CREAM_BRIGHT,
+                        String.valueOf(i + 1), cx, top + 14.2f);
+                drawWrapped(bodyBoldFont, lineScale, INK, OBJECTIVE_LINES[i],
+                        cardX + 68f, top + 14.5f, cardW - 108f, 13.5f);
+            }
         }
 
-        font.getData().setScale(LABEL_SCALE * textScale);
-        font.setColor(instructionPage > 0 ? ORANGE : BROWN_TEXT);
-        font.draw(batch, "◀", canvasLeft() + 18f, worldHeight - 264f);
-        font.setColor(instructionPage < INSTRUCTIONS.length - 1 ? ORANGE : BROWN_TEXT);
-        layout.setText(font, "▶");
-        font.draw(batch, layout, canvasLeft() + SCREEN_WIDTH - 18f - layout.width,
-                worldHeight - 264f);
-
-        font.getData().setScale(SMALL_SCALE * textScale);
-        font.setColor(BROWN_TEXT);
-        drawCenteredLine((instructionPage + 1) + " / " + INSTRUCTIONS.length, 264f);
-        drawCenteredLine("◀ ▶ cambiar página", 282f);
-        drawSoftkeys(null, "Volver");
+        float navCy = instrNavTop + instrNavSize * 0.5f;
+        batch.setColor(1f, 1f, 1f, instructionPage > 0 ? 1f : 0.35f);
+        spriteDrawer.drawCentered(batch, 326, instrPrevX + instrNavSize * 0.5f, navCy,
+                0.78f, 0.78f);
+        batch.setColor(1f, 1f, 1f, instructionPage < INSTRUCTION_PAGES - 1 ? 1f : 0.35f);
+        spriteDrawer.drawCentered(batch, 2, instrNextX + instrNavSize * 0.5f, navCy,
+                0.78f, 0.78f);
+        batch.setColor(WHITE);
+        textCentered(displayFont, 0.62f * displayBase, BROWN_TEXT,
+                (instructionPage + 1) + " / " + INSTRUCTION_PAGES,
+                worldWidth * 0.5f, instrNavTop + instrNavSize * 0.5f + 3.2f);
         batch.end();
+
+        drawFooter(FOOTER_INSTRUCTIONS_LEFT, FOOTER_INSTRUCTIONS_RIGHT, CREAM);
     }
 
     // ------------------------------------------------------------------------------------
@@ -639,78 +1701,195 @@ public final class MenuScreen implements Screen {
     // ------------------------------------------------------------------------------------
 
     private void drawScores() {
-        drawBackground(true);
+        drawBoardBackground();
+        drawCard();
+        drawTitleOrnaments("Puntuaciones");
+        drawCardTitle("Puntuaciones");
+
+        float innerX = cardX + 26f;
+        float colGap = 22f;
+        float colW = (cardW - 52f - colGap) * 0.5f;
+        float headerX0 = innerX;
+        float headerX1 = innerX + colW + colGap;
+        float rowTop = cardTop + 64f;
+        float rowH = 19f;
+        float rowPitch = 21f;
+        int perCol = Math.max(1, (levels.size() + 1) / 2);
+        int columns = levels.size() > perCol ? 2 : 1;
+
+        beginShapes();
+        lineTop(worldWidth * 0.5f, cardTop + 54f, worldWidth * 0.5f, cardBottom - 18f, 1f,
+                withA(BROWN_LIGHT, 0.38f));
+        for (int col = 0; col < columns; col++) {
+            float colX = col == 0 ? headerX0 : headerX1;
+            lineTop(colX + 4f, rowTop - 1f, colX + colW - 4f, rowTop - 1f, 1f,
+                    withA(BROWN_LIGHT, 0.5f));
+            for (int r = 0; r < perCol; r++) {
+                int index = col * perCol + r;
+                if (index >= levels.size()) {
+                    break;
+                }
+                float top = rowTop + r * rowPitch;
+                boolean completed = ProgressStore.isCompleted(levels.get(index));
+                if (completed) {
+                    fillRoundRectTop(colX, top, colW, rowH, 6f, withA(WOOD_DEEP, 0.075f));
+                } else if ((r & 1) == 1) {
+                    fillRoundRectTop(colX, top, colW, rowH, 6f, withA(WOOD_DEEP, 0.03f));
+                }
+                if (completed) {
+                    fillRoundRectTop(colX + 3f, top + 4f, 2.4f, rowH - 8f, 1.2f, ORANGE);
+                }
+            }
+        }
+        shapes.end();
 
         batch.begin();
-        drawTitle("Puntuaciones");
-
-        font.getData().setScale(SMALL_SCALE * textScale);
-        font.setColor(BROWN_TEXT);
-        font.draw(batch, "NIVEL", canvasLeft() + 16f, worldHeight - 76f);
-        layout.setText(font, "TIEMPO");
-        font.draw(batch, layout, canvasLeft() + SCREEN_WIDTH - 18f - layout.width,
-                worldHeight - 76f);
-
-        float rowTop = 88f;
-        float rowPitch = 12.6f;
-        for (int i = 0; i < levels.size(); i++) {
-            String level = levels.get(i);
-            boolean completed = ProgressStore.isCompleted(level);
-            float baseline = rowTop + i * rowPitch;
-            font.getData().setScale(SMALL_SCALE * textScale);
-            font.setColor(completed ? INK : new Color(0.55f, 0.44f, 0.32f, 1f));
-            String name = String.format(Locale.ROOT, "%02d ", i + 1) + levelName(i);
-            font.draw(batch, name, canvasLeft() + 16f, worldHeight - baseline);
-
-            font.setColor(completed ? BROWN_TEXT : new Color(0.60f, 0.50f, 0.38f, 1f));
-            String time = completed ? ProgressStore.formatTime(ProgressStore.bestTime(level)) : "—";
-            layout.setText(font, time);
-            font.draw(batch, layout, canvasLeft() + SCREEN_WIDTH - 18f - layout.width,
-                    worldHeight - baseline);
+        float headScale = 0.56f * displayBase;
+        for (int col = 0; col < columns; col++) {
+            float colX = col == 0 ? headerX0 : headerX1;
+            text(displayFont, headScale, BROWN_TEXT, "NIVEL", colX + 10f,
+                    rowTop - 8f);
+            textRight(displayFont, headScale, BROWN_TEXT, "TIEMPO", colX + colW - 8f,
+                    rowTop - 8f);
         }
 
-        font.getData().setScale(SMALL_SCALE * textScale);
-        font.setColor(BROWN_TEXT);
-        drawCenteredLine("R: borrar progreso", 292f);
-        drawSoftkeys(null, "Volver");
-        drawToast();
+        float numScale = 0.58f * displayBase;
+        float nameScale = 0.60f * bodyBoldBase;
+        float timeScale = 0.60f * bodyBoldBase;
+        for (int index = 0; index < levels.size(); index++) {
+            int col = index / perCol;
+            int r = index % perCol;
+            float colX = col == 0 ? headerX0 : headerX1;
+            float top = rowTop + r * rowPitch;
+            float centerY = top + rowH * 0.5f;
+            boolean completed = ProgressStore.isCompleted(levels.get(index));
+            text(displayFont, numScale, completed ? ORANGE_DEEP : BROWN_LIGHT,
+                    String.format(Locale.ROOT, "%02d", index + 1), colX + 9f, centerY + 3.2f);
+            String time = completed
+                    ? ProgressStore.formatTime(ProgressStore.bestTime(levels.get(index)))
+                    : "\u2014";
+            float timeW = textWidth(bodyBoldFont, timeScale, time);
+            float nameMax = colW - 32f - timeW - 14f;
+            String name = fitText(bodyBoldFont, nameScale, levelName(index), nameMax);
+            text(bodyBoldFont, nameScale, completed ? INK : BROWN_LIGHT, name,
+                    colX + 29f, centerY + 3.8f);
+            textRight(bodyBoldFont, timeScale, completed ? BROWN_TEXT : BROWN_LIGHT, time,
+                    colX + colW - 8f, centerY + 3.8f);
+        }
         batch.end();
+
+        drawFooter(FOOTER_SCORES_LEFT, FOOTER_SCORES_RIGHT, CREAM);
     }
 
     // ------------------------------------------------------------------------------------
-    // Dibujo: confirmacion
+    // Dibujo: confirmacion (dialogo modal sobre la pantalla actual)
     // ------------------------------------------------------------------------------------
 
     private void drawConfirm() {
-        drawBackground(true);
-
+        computeConfirmLayout();
         boolean isNew = confirmAction == ConfirmAction.NEW_GAME;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(time * 4.2f);
+
+        // Fondo oscurecido y sombra del dialogo.
+        beginShapes();
+        shapes.setColor(0f, 0f, 0f, 0.62f);
+        shapes.rect(0f, 0f, worldWidth, worldHeight);
+        fillRoundRectTop(dlgX + 4f, dlgTop + 5f, dlgW, dlgH, 18f, withA(BLACK, 0.45f));
+        shapes.end();
+
         batch.begin();
-        drawTitle(isNew ? "¿Nueva partida?" : "¿Borrar progreso?");
-
-        font.getData().setScale(BODY_SCALE * textScale);
-        font.setColor(INK);
-        drawCenteredLine(isNew
-                ? "Se perderá todo el progreso guardado."
-                : "Se borrarán niveles y mejores tiempos.", 104f);
-        drawCenteredLine("Esta acción no se puede deshacer.", 124f);
-
-        font.getData().setScale(SOFTKEY_SCALE * textScale);
-        font.setColor(confirmChoice == 0 ? ORANGE : BROWN_TEXT);
-        layout.setText(font, "No");
-        float noX = canvasCX() - layout.width * 0.5f;
-        drawOutlinedLayout(layout, noX, SOFTKEY_BASELINE, font.getColor());
-
-        font.setColor(confirmChoice == 1 ? ORANGE : BROWN_TEXT);
-        layout.setText(font, "Sí");
-        drawOutlinedLayout(layout, canvasLeft() + SCREEN_WIDTH - 14f - layout.width,
-                SOFTKEY_BASELINE, font.getColor());
+        batch.setColor(WHITE);
+        batch.draw(parchmentTexture, dlgX, glY(dlgTop + dlgH), dlgW, dlgH);
         batch.end();
+
+        // Marco y botones por encima del pergamino.
+        beginShapes();
+        strokeRoundRectTop(dlgX, dlgTop, dlgW, dlgH, 18f, 2.6f, WOOD_DARK);
+        strokeRoundRectTop(dlgX + 3.5f, dlgTop + 3.5f, dlgW - 7f, dlgH - 7f, 15f, 1f,
+                withA(WOOD_LIGHT, 0.85f));
+        for (int i = 0; i < 2; i++) {
+            float bx = i == 0 ? btnNoX : btnSiX;
+            boolean active = confirmChoice == i;
+            if (active) {
+                fillRoundRectTop(bx - 2f, btnTop - 2f, btnW + 4f, btnH + 4f, 11f,
+                        withA(ORANGE_LIGHT, 0.25f + 0.15f * pulse));
+                fillRoundGradientTop(bx, btnTop, btnW, btnH, 9f, ORANGE_LIGHT, ORANGE_DEEP);
+                strokeRoundRectTop(bx, btnTop, btnW, btnH, 9f, 1.5f, withA(WOOD_DARK, 0.95f));
+            } else {
+                fillRoundRectTop(bx, btnTop, btnW, btnH, 9f, withA(WOOD_DEEP, 0.14f));
+                strokeRoundRectTop(bx, btnTop, btnW, btnH, 9f, 1.2f, withA(BROWN_LIGHT, 0.75f));
+            }
+        }
+        shapes.end();
+
+        batch.begin();
+        float titleScale = 1.18f * titleBase;
+        textCentered(titleFont, titleScale, ORANGE,
+                isNew ? "\u00bfNueva partida?" : "\u00bfBorrar progreso?",
+                worldWidth * 0.5f, dlgTop + 36f);
+        textCentered(bodyBoldFont, 0.70f * bodyBoldBase, INK,
+                isNew ? "Se perder\u00e1 todo el progreso guardado."
+                        : "Se borrar\u00e1n niveles y mejores tiempos.",
+                worldWidth * 0.5f, dlgTop + 62f);
+        textCentered(bodyFont, 0.64f * bodyBase, BROWN_TEXT,
+                "Esta acci\u00f3n no se puede deshacer.",
+                worldWidth * 0.5f, dlgTop + 79f);
+
+        float btnScale = 0.82f * displayBase;
+        for (int i = 0; i < 2; i++) {
+            float bx = i == 0 ? btnNoX : btnSiX;
+            boolean active = confirmChoice == i;
+            textCentered(displayFont, btnScale, active ? CREAM_BRIGHT : BROWN_TEXT,
+                    i == 0 ? "No" : "S\u00ed", bx + btnW * 0.5f, btnTop + btnH * 0.5f + 4.2f);
+        }
+        textCentered(bodyFont, 0.52f * bodyBase, BROWN_TEXT,
+                "Tambi\u00e9n puedes pulsar ESC para cancelar",
+                worldWidth * 0.5f, dlgTop + dlgH - 8f);
+        batch.end();
+    }
+
+    /**
+     * Recorta un texto con puntos suspensivos si supera {@code maxWidth} a la escala dada.
+     */
+    private String fitText(BitmapFont font, float actualScale, String value, float maxWidth) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        if (textWidth(font, actualScale, value) <= maxWidth) {
+            return value;
+        }
+        String ellipsis = "\u2026";
+        String trimmed = value;
+        while (trimmed.length() > 1
+                && textWidth(font, actualScale, trimmed + ellipsis) > maxWidth) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed + ellipsis;
     }
 
     // ------------------------------------------------------------------------------------
     // Entrada
     // ------------------------------------------------------------------------------------
+
+    private void computeActiveLayout() {
+        computeBoardLayout();
+        switch (mode) {
+            case CONFIG:
+                computeConfigLayout();
+                break;
+            case LEVELS:
+                computeLevelLayout();
+                break;
+            case INSTRUCTIONS:
+                computeInstructionsLayout();
+                break;
+            case SCORES:
+            case MAIN:
+            default:
+                computeMainLayout();
+                break;
+        }
+    }
 
     private void handleInput() {
         if (confirmAction != null) {
@@ -725,15 +1904,20 @@ public final class MenuScreen implements Screen {
         if (Gdx.input.justTouched() && viewport != null) {
             pointer.set(Gdx.input.getX(), Gdx.input.getY());
             viewport.unproject(pointer);
+            computeActiveLayout();
             handleClick(pointer.x, worldHeight - pointer.y);
         }
     }
 
     private void handleKey(int keycode) {
+        if (confirmAction != null) {
+            handleConfirmKey(keycode);
+            return;
+        }
         if (keycode == Input.Keys.M) {
             soundBank.toggleMusicMuted();
             rebuildRows();
-            showToast(SoundBank.isMusicMuted() ? "Música silenciada" : "Música activada");
+            showToast(SoundBank.isMusicMuted() ? "M\u00fasica silenciada" : "M\u00fasica activada");
             return;
         }
         if (keycode == Input.Keys.F) {
@@ -905,7 +2089,30 @@ public final class MenuScreen implements Screen {
         }
     }
 
+    private void handleConfirmKey(int keycode) {
+        switch (keycode) {
+            case Input.Keys.LEFT:
+            case Input.Keys.A:
+            case Input.Keys.RIGHT:
+            case Input.Keys.D:
+                confirmChoice = 1 - confirmChoice;
+                break;
+            case Input.Keys.ENTER:
+            case Input.Keys.SPACE:
+            case Input.Keys.NUMPAD_ENTER:
+                activateConfirm();
+                break;
+            case Input.Keys.ESCAPE:
+                confirmAction = null;
+                break;
+            default:
+                break;
+        }
+    }
+
     private void handleConfirmInput() {
+        computeBoardLayout();
+        computeConfirmLayout();
         if (Gdx.input.isKeyJustPressed(Input.Keys.LEFT)
                 || Gdx.input.isKeyJustPressed(Input.Keys.A)
                 || Gdx.input.isKeyJustPressed(Input.Keys.RIGHT)
@@ -916,23 +2123,31 @@ public final class MenuScreen implements Screen {
                 || Gdx.input.isKeyJustPressed(Input.Keys.SPACE)
                 || Gdx.input.isKeyJustPressed(Input.Keys.NUMPAD_ENTER)) {
             activateConfirm();
+            return;
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) {
             confirmAction = null;
+            return;
         }
         if (Gdx.input.justTouched() && viewport != null) {
             pointer.set(Gdx.input.getX(), Gdx.input.getY());
             viewport.unproject(pointer);
             float x = pointer.x;
             float topY = worldHeight - pointer.y;
-            if (topY >= 296f) {
-                if (x < canvasCX()) {
+            if (topY >= btnTop - 4f && topY <= btnTop + btnH + 4f) {
+                if (x >= btnNoX - 4f && x <= btnNoX + btnW + 4f) {
                     confirmChoice = 0;
                     activateConfirm();
-                } else {
+                    return;
+                }
+                if (x >= btnSiX - 4f && x <= btnSiX + btnW + 4f) {
                     confirmChoice = 1;
                     activateConfirm();
+                    return;
                 }
+            }
+            if (topY < dlgTop || topY > dlgTop + dlgH || x < dlgX || x > dlgX + dlgW) {
+                confirmAction = null;
             }
         }
     }
@@ -946,7 +2161,7 @@ public final class MenuScreen implements Screen {
                 handleInstructionsClick(x, topY);
                 break;
             case SCORES:
-                if (topY <= 52f || topY >= 300f) {
+                if (topY >= footerTop) {
                     backToMain(ROW_SCORES);
                 }
                 break;
@@ -961,32 +2176,40 @@ public final class MenuScreen implements Screen {
     }
 
     private void handleMainClick(float x, float topY) {
-        if (topY >= 300f) {
-            if (x >= canvasLeft() + SCREEN_WIDTH - 70f) {
+        computeMainLayout();
+        if (topY >= footerTop) {
+            if (x >= worldWidth * 0.55f) {
                 Gdx.app.exit();
             } else {
                 activateSelectedRow();
             }
             return;
         }
-        for (int i = 0; i < rows.size(); i++) {
-            float baseline = MAIN_FIRST_BASELINE + i * MAIN_PITCH;
-            if (topY >= baseline - 14f && topY < baseline + 8f) {
-                selected = i;
-                activateSelectedRow();
-                return;
+        if (x >= mainRowX && x <= mainRowX + mainRowW) {
+            for (int i = 0; i < rows.size(); i++) {
+                float top = mainRowFirstTop + i * mainRowPitch;
+                if (topY >= top && topY <= top + mainRowH) {
+                    selected = i;
+                    activateSelectedRow();
+                    return;
+                }
             }
         }
     }
 
     private void handleConfigClick(float x, float topY) {
-        if (topY >= 300f) {
+        computeConfigLayout();
+        if (topY >= footerTop) {
             backToMain(ROW_CONFIG);
             return;
         }
+        if (x < cardX + 8f || x > cardRight - 8f) {
+            return;
+        }
+        float step = configRowH + configGap;
         for (int i = 0; i < rows.size(); i++) {
-            float baseline = CONFIG_FIRST_BASELINE + i * CONFIG_PITCH;
-            if (topY >= baseline - 15f && topY < baseline + 10f) {
+            float top = configFirstTop + i * step;
+            if (topY >= top - 2f && topY <= top + configRowH + 2f) {
                 selected = i;
                 activateSelectedRow();
                 return;
@@ -995,14 +2218,15 @@ public final class MenuScreen implements Screen {
     }
 
     private void handleLevelClick(float x, float topY) {
-        if (topY >= 300f) {
+        computeLevelLayout();
+        if (topY >= footerTop) {
             backToMain(ROW_LEVELS);
             return;
         }
-        if (topY >= 58f && topY <= 82f) {
+        if (topY >= levelTabTop && topY <= levelTabTop + LEVEL_TAB_H) {
             for (int i = 0; i < CHAPTER_TABS.length; i++) {
-                float tabX = chapterTabX(i);
-                if (x >= tabX - 20f && x <= tabX + 20f) {
+                float tabX = levelTabsLeft + i * (LEVEL_TAB_W + LEVEL_TAB_GAP);
+                if (x >= tabX && x <= tabX + LEVEL_TAB_W) {
                     setChapter(i);
                     return;
                 }
@@ -1011,33 +2235,41 @@ public final class MenuScreen implements Screen {
         }
         int[] group = chapterLevels(chapter);
         for (int i = 0; i < group.length; i++) {
-            float baseline = 104f + i * 22f;
-            if (topY >= baseline - 15f && topY < baseline + 8f
-                    && x >= canvasLeft() + 12f && x <= canvasLeft() + SCREEN_WIDTH - 12f) {
+            float top = levelListTop + i * levelListPitch;
+            if (x >= levelListX && x <= levelListX + levelListW
+                    && topY >= top && topY <= top + LEVEL_ROW_H) {
                 int index = group[i];
                 if (levelIndex == index) {
-                    startSelectedLevel("ratón");
+                    startSelectedLevel("rat\u00f3n");
                 } else {
                     levelIndex = index;
                 }
                 return;
             }
         }
+        if (x >= levelDetailX && x <= levelDetailX + levelDetailW
+                && topY >= levelDetailTop && topY <= levelDetailTop + levelDetailH) {
+            startSelectedLevel("rat\u00f3n");
+        }
     }
 
     private void handleInstructionsClick(float x, float topY) {
-        if (topY >= 300f) {
+        computeInstructionsLayout();
+        if (topY >= footerTop) {
             backToMain(ROW_INSTRUCTIONS);
             return;
         }
-        if (topY >= 248f && topY <= 276f) {
-            if (x <= canvasLeft() + 45f && instructionPage > 0) {
-                instructionPage--;
+        if (topY >= instrNavTop && topY <= instrNavTop + instrNavSize) {
+            if (x >= instrPrevX && x <= instrPrevX + instrNavSize) {
+                if (instructionPage > 0) {
+                    instructionPage--;
+                }
                 return;
             }
-            if (x >= canvasLeft() + SCREEN_WIDTH - 45f
-                    && instructionPage < INSTRUCTIONS.length - 1) {
-                instructionPage++;
+            if (x >= instrNextX && x <= instrNextX + instrNavSize) {
+                if (instructionPage < INSTRUCTION_PAGES - 1) {
+                    instructionPage++;
+                }
             }
         }
     }
@@ -1088,7 +2320,7 @@ public final class MenuScreen implements Screen {
         switch (id) {
             case ROW_MUSIC:
                 soundBank.toggleMusicMuted();
-                showToast(SoundBank.isMusicMuted() ? "Música silenciada" : "Música activada");
+                showToast(SoundBank.isMusicMuted() ? "M\u00fasica silenciada" : "M\u00fasica activada");
                 rebuildRows();
                 break;
             case ROW_FX:
@@ -1260,11 +2492,11 @@ public final class MenuScreen implements Screen {
 
     private void showToast(String message) {
         toast = message;
-        toastTimer = 2.2f;
+        toastTimer = TOAST_DURATION;
     }
 
     // ------------------------------------------------------------------------------------
-    // Utilidades de dibujo y navegacion
+    // Utilidades de navegacion y ciclo de vida
     // ------------------------------------------------------------------------------------
 
     private int[] chapterLevels(int chapterIndex) {
@@ -1295,70 +2527,6 @@ public final class MenuScreen implements Screen {
         return "";
     }
 
-    private void drawTitle(String title) {
-        drawOutlinedCentered(title, 56f, TITLE_SCALE, ORANGE);
-    }
-
-    private void drawToast() {
-        if (toastTimer > 0f && toast != null) {
-            drawOutlinedCentered(toast, 292f, SMALL_SCALE, ORANGE);
-        }
-    }
-
-    private void drawSoftkeys(String left, String right) {
-        if (left != null) {
-            drawOutlinedCentered(left, SOFTKEY_BASELINE, SOFTKEY_SCALE, ORANGE);
-        }
-        if (right != null) {
-            drawOutlinedRight(right, canvasLeft() + SCREEN_WIDTH - 4f, SOFTKEY_BASELINE,
-                    SOFTKEY_SCALE, ORANGE);
-        }
-    }
-
-    private float measureOutlinedCentered(String text, float baseline, float scale, Color fill) {
-        font.getData().setScale(scale * textScale);
-        layout.setText(font, text);
-        float x = canvasCX() - layout.width * 0.5f;
-        drawOutlinedLayout(layout, x, baseline, fill);
-        return layout.width;
-    }
-
-    private void drawOutlinedCentered(String text, float baseline, float scale, Color fill) {
-        measureOutlinedCentered(text, baseline, scale, fill);
-    }
-
-    private void drawOutlinedRight(String text, float rightX, float baseline, float scale,
-                                   Color fill) {
-        font.getData().setScale(scale * textScale);
-        layout.setText(font, text);
-        drawOutlinedLayout(layout, rightX - layout.width, baseline, fill);
-    }
-
-    private void drawOutlinedLayout(GlyphLayout glyphs, float x, float baseline, Color fill) {
-        float y = worldHeight - baseline;
-        font.setColor(0f, 0f, 0f, 1f);
-        for (int i = 0; i < OUTLINE_X.length; i++) {
-            font.draw(batch, glyphs, x + OUTLINE_X[i] * 1.2f, y + OUTLINE_Y[i] * 1.2f);
-        }
-        font.setColor(fill);
-        font.draw(batch, glyphs, x, y);
-    }
-
-    private void drawCenteredLine(String text, float baseline) {
-        layout.setText(font, text);
-        font.draw(batch, layout, canvasCX() - layout.width * 0.5f, worldHeight - baseline);
-    }
-
-    private void drawSelectionArrows(float centerX, float rowCenterY, float textWidth) {
-        if (spriteDrawer == null) {
-            return;
-        }
-        float pulse = 2f * (0.5f + 0.5f * (float) Math.sin(time * 5.5f));
-        float offset = Math.max(54f, textWidth * 0.5f + 14f) + pulse;
-        spriteDrawer.draw(batch, 2, centerX - offset, rowCenterY);
-        spriteDrawer.draw(batch, 326, centerX + offset, rowCenterY);
-    }
-
     /**
      * Envia una vez las teclas de {@code bounce.menuKeys} (por ejemplo {@code MF} o
      * {@code DOWN,ENTER}) por el mismo despachador que usa el teclado real.
@@ -1379,7 +2547,11 @@ public final class MenuScreen implements Screen {
                 continue;
             }
             Gdx.app.log("Menu", "tecla simulada: " + token);
-            handleKey(key);
+            if (confirmAction != null) {
+                handleConfirmKey(key);
+            } else {
+                handleKey(key);
+            }
         }
     }
 
@@ -1442,8 +2614,26 @@ public final class MenuScreen implements Screen {
         if (soundBank != null) {
             soundBank.dispose();
         }
-        if (font != null) {
-            font.dispose();
+        if (titleFont != null) {
+            titleFont.dispose();
+        }
+        if (displayFont != null) {
+            displayFont.dispose();
+        }
+        if (bodyBoldFont != null) {
+            bodyBoldFont.dispose();
+        }
+        if (bodyFont != null) {
+            bodyFont.dispose();
+        }
+        if (woodTexture != null) {
+            woodTexture.dispose();
+        }
+        if (glowTexture != null) {
+            glowTexture.dispose();
+        }
+        if (parchmentTexture != null) {
+            parchmentTexture.dispose();
         }
         if (batch != null) {
             batch.dispose();

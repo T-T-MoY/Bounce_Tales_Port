@@ -8,6 +8,7 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
+import com.bouncetales.effects.ParticleSystem;
 import com.bouncetales.world.DecorationList;
 import com.bouncetales.world.Entity;
 import com.bouncetales.world.Level;
@@ -77,6 +78,11 @@ public final class LevelRenderer implements Disposable {
     private int mode = MODE_NONE;
     private boolean drawBall = true;
     private float time;
+
+    /** Sistema de particulas del nivel ({@code n.f155a..f171i}); se intercala por depth. */
+    private ParticleSystem particles;
+    /** Ultimo delta de frame en milisegundos (para las estelas de corriente). */
+    private int frameDeltaMs;
 
     /** Tiempo jugado del nivel ({@code n.f127a}), en segundos; se detiene al morir. */
     private float levelTime;
@@ -149,6 +155,12 @@ public final class LevelRenderer implements Disposable {
 
     public void addTime(float dt) {
         time += dt;
+        frameDeltaMs = Math.round(dt * 1000f);
+    }
+
+    /** Emisores de particulas que se dibujan intercalados con las entidades por depth. */
+    public void setParticles(ParticleSystem particles) {
+        this.particles = particles;
     }
 
     /** Tiempo jugado del nivel en segundos ({@code n.f127a / 1000}). */
@@ -170,7 +182,14 @@ public final class LevelRenderer implements Disposable {
         visible.sort(depthDesc);
 
         mode = MODE_NONE;
+        ParticleSystem.Emitter[] emitters = particles != null ? particles.emitters() : null;
+        int emitterIndex = 0;
         for (Entity e : visible) {
+            int depth = renderDepth(e);
+            while (emitters != null && emitterIndex < emitters.length
+                    && emitters[emitterIndex].depth() > depth) {
+                drawEmitter(emitters[emitterIndex++]);
+            }
             switch (e.tag) {
                 case Entity.TAG_POLYGON:
                     drawPolygon(e);
@@ -205,7 +224,21 @@ public final class LevelRenderer implements Disposable {
                     break;
             }
         }
+        if (emitters != null) {
+            while (emitterIndex < emitters.length) {
+                drawEmitter(emitters[emitterIndex++]);
+            }
+        }
         endMode();
+    }
+
+    /** Dibuja un emisor de particulas en modo sprites, respetando su depth. */
+    private void drawEmitter(ParticleSystem.Emitter emitter) {
+        if (emitter.isEmpty()) {
+            return;
+        }
+        useSprites();
+        emitter.draw(batch, sprites, transform);
     }
 
     /**
@@ -368,7 +401,13 @@ public final class LevelRenderer implements Disposable {
 
     private void drawWater(Entity e) {
         WaterData data = e.waterData;
-        if (data == null || !data.visible()) {
+        if (data == null) {
+            return;
+        }
+        // Emisiones ligadas al render (i.java:281-338): las corrientes invisibles sueltan
+        // estelas f171i y las aguas visibles hacen nacer burbujas f157c en el fondo.
+        emitWaterAmbient(e, data);
+        if (!data.visible()) {
             return;
         }
 
@@ -392,6 +431,74 @@ public final class LevelRenderer implements Disposable {
             previousX = localX;
             previousSurface = surface;
         }
+    }
+
+    /**
+     * Emisiones periodicas de un cuerpo de agua durante el render ({@code i.u}, cada
+     * &gt;150 ms): estela {@code f171i} en corrientes invisibles o burbuja {@code f157c}
+     * en el fondo de las visibles.
+     */
+    private void emitWaterAmbient(Entity e, WaterData data) {
+        if (e.water == null || particles == null) {
+            return;
+        }
+        e.water.renderTimerMs += frameDeltaMs;
+        if (e.water.renderTimerMs <= 150f) {
+            return;
+        }
+        e.water.renderTimerMs = 0f;
+
+        float left = e.worldX() + data.x0;
+        float right = e.worldX() + data.x1;
+        float bottom = e.worldY() + data.bottom;
+        float top = e.worldY() + data.surface;
+
+        if (data.visible()) {
+            particles.waterBottomBubble(left, bottom, right, top);
+            return;
+        }
+
+        int absX = (int) Math.max(Math.abs(data.currentLeftX), Math.abs(data.currentRightX));
+        int absY = (int) Math.max(Math.abs(data.currentSurfaceY), Math.abs(data.currentBottomY));
+        float sumX = data.currentLeftX + data.currentRightX;
+        float sumY = data.currentSurfaceY + data.currentBottomY;
+
+        int speed;
+        int angle;
+        float x0;
+        float y0;
+        float x1;
+        float y1;
+        if (sumX > 0f) {
+            speed = absX << 7;
+            angle = 90;
+            x0 = left;
+            x1 = left;
+            y0 = bottom;
+            y1 = top;
+        } else if (sumX < 0f) {
+            speed = absX << 7;
+            angle = 270;
+            x0 = right;
+            x1 = right;
+            y0 = bottom;
+            y1 = top;
+        } else if (sumY > 0f) {
+            speed = absY << 7;
+            angle = 0;
+            x0 = left;
+            x1 = right;
+            y0 = bottom;
+            y1 = bottom;
+        } else {
+            speed = absY << 7;
+            angle = 180;
+            x0 = left;
+            x1 = right;
+            y0 = top;
+            y1 = top;
+        }
+        particles.currentStreak(x0, y0, x1, y1, speed, speed >> 3, angle);
     }
 
     private float surfaceY(Entity e, WaterData data, int sample) {
