@@ -7,8 +7,35 @@ formas de la bola, animación de reposo y de muerte, agua y muros rompibles.
 ## Requisitos
 
 - JDK 17 o superior (`JAVA_HOME` configurado). Probado con Temurin 21.
-- No hace falta instalar Gradle: usa el wrapper incluido (`gradlew.bat`).
+- No hace falta instalar Gradle: usa el wrapper incluido.
 - Opcional para regenerar audio: `ffmpeg` con `libvorbis` en el `PATH`.
+
+## Ejecutar en Linux
+
+Instala un JDK (no solo un JRE). Por ejemplo, en Fedora:
+
+```sh
+sudo dnf install java-17-openjdk-devel
+```
+
+En Debian/Ubuntu:
+
+```sh
+sudo apt install openjdk-17-jdk
+```
+
+Desde la raíz del proyecto, inicia el juego con:
+
+```sh
+./gradlew desktop:run
+```
+
+El wrapper descarga Gradle y las dependencias de Java necesarias en la primera ejecución.
+Para iniciar directamente en un nivel:
+
+```sh
+./gradlew desktop:run -Dbounce.level=bn
+```
 
 ## Ejecutar
 
