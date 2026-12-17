@@ -85,11 +85,13 @@ public final class GraphicsSettings {
     }
 
     /**
-     * Comprueba que existe la carpeta HD y que estan todos los PNG que referencia
-     * {@code sprites.json}. El resultado se cachea: si se anaden imagenes con el juego
-     * abierto hay que reiniciar.
+     * Comprueba que existe la carpeta HD y que hay al menos un PNG referenciado
+     * o presente en ella. Si se fuerza por {@code -Dbounce.hd=true} se considera disponible.
      */
     public static boolean isHdAvailable() {
+        if ("true".equalsIgnoreCase(System.getProperty("bounce.hd"))) {
+            return true;
+        }
         if (hdAvailable == null) {
             hdAvailable = false;
             if (Gdx.files != null
@@ -97,9 +99,14 @@ public final class GraphicsSettings {
                     && Gdx.files.internal(SPRITE_BANK).exists()) {
                 SpriteBank bank = SpriteBank.parse(
                         Gdx.files.internal(SPRITE_BANK).readString("UTF-8"));
-                hdAvailable = bank.hasAllImages(HD_FOLDER);
+                hdAvailable = bank.hasAnyImage(HD_FOLDER);
             }
         }
         return hdAvailable;
+    }
+
+    /** Invalida la cache de disponibilidad para permitir deteccion de nuevas imagenes en caliente. */
+    public static void invalidateHdAvailable() {
+        hdAvailable = null;
     }
 }

@@ -38,6 +38,7 @@ public final class SpriteDrawer implements Disposable {
     private final String imageFolder;
 
     private final IntMap<Texture> textures = new IntMap<>();
+    private final IntMap<Integer> textureScales = new IntMap<>();
     private final LongMap<TextureRegion> regions = new LongMap<>();
     /** Evita repetir el aviso de fallback para la misma imagen. */
     private final IntSet warnedImages = new IntSet();
@@ -58,8 +59,8 @@ public final class SpriteDrawer implements Disposable {
         int scale = Math.max(1, imageScale);
         String folder = imageFolder == null || imageFolder.isEmpty()
                 ? GraphicsSettings.ORIGINAL_FOLDER : imageFolder;
-        if (scale > 1 && !bank.hasAllImages(folder)) {
-            log("faltan imagenes en assets/" + folder
+        if (scale > 1 && !bank.hasAnyImage(folder)) {
+            log("no hay imagenes en assets/" + folder
                     + "; se usaran los sprites originales");
             scale = 1;
             folder = GraphicsSettings.ORIGINAL_FOLDER;
@@ -67,9 +68,13 @@ public final class SpriteDrawer implements Disposable {
         this.imageScale = scale;
         this.imageFolder = folder;
         if (Gdx.app != null) {
-            Gdx.app.log("Sprites", scale > 1
-                    ? "HD x" + scale + " desde assets/" + folder
-                    : "originales desde assets/" + folder);
+            if (scale > 1) {
+                int count = bank.countImages(folder);
+                Gdx.app.log("Sprites", "HD x" + scale + " (" + count + "/" + bank.imageCount()
+                        + " imagenes en assets/" + folder + "; fallback a originales para las faltantes)");
+            } else {
+                Gdx.app.log("Sprites", "originales desde assets/" + folder);
+            }
         }
     }
 
@@ -163,6 +168,28 @@ public final class SpriteDrawer implements Disposable {
         drawRegion(batch, d.imageId, d.srcX, d.srcY, d.width, d.height, left, top);
     }
 
+    /**
+     * Dibuja un descriptor espejado verticalmente alrededor de su pivote. Se usa para las
+     * esquinas ornamentales del menu ({@code p.a(..., SPRITE, TRANS_MIRROR)} en el original).
+     */
+    public void drawFlippedY(SpriteBatch batch, int spriteId, float screenX, float screenY) {
+        if (spriteId >= SpriteBank.FIRST_PREFAB_ID) {
+            draw(batch, spriteId, screenX, screenY);
+            return;
+        }
+        SpriteDescriptor d = bank.descriptor(spriteId);
+        if (d == null) {
+            return;
+        }
+        TextureRegion region = region(d.imageId, d.srcX, d.srcY, d.width, d.height);
+        if (region == null) {
+            return;
+        }
+        float left = screenX - d.offsetX;
+        float top = screenY - d.offsetY;
+        batch.draw(region, left, transform.glY(top), d.width, -d.height);
+    }
+
     /** Dibuja solo las primeras filas de un sprite de descriptor, manteniendo su pivote. */
     public void drawTopPart(SpriteBatch batch, int spriteId, float screenX, float anchorY,
                             int visibleHeight) {
@@ -226,13 +253,13 @@ public final class SpriteDrawer implements Disposable {
         if (texture == null) {
             return null;
         }
-        int scale = imageScale;
+        int scale = textureScales.get(imageId, 1);
         if (scale > 1 && (srcX * scale + w * scale > texture.getWidth()
                 || srcY * scale + h * scale > texture.getHeight())) {
             // El atlas no esta realmente ampliado (o le faltan trozos): ese sprite se
             // muestrea 1:1 en vez de romper el dibujo.
-            warnOnce(imageId, "la imagen " + imageId + " no esta a x" + imageScale
-                    + "; se dibuja a escala original");
+            warnOnce(imageId, "la imagen " + imageId + " no tiene dimensiones suficientes para x" + scale
+                    + " (" + texture.getWidth() + "x" + texture.getHeight() + "); se dibuja a escala original");
             scale = 1;
         }
         long key = regionKey(imageId, srcX, srcY, w, h, scale);
@@ -240,8 +267,20 @@ public final class SpriteDrawer implements Disposable {
         if (cached != null) {
             return cached;
         }
-        TextureRegion region = new TextureRegion(texture,
-                srcX * scale, srcY * scale, w * scale, h * scale);
+        int regX = srcX * scale;
+        int regY = srcY * scale;
+        int regW = w * scale;
+        int regH = h * scale;
+        if (regX + regW > texture.getWidth()) {
+            regW = Math.max(0, texture.getWidth() - regX);
+        }
+        if (regY + regH > texture.getHeight()) {
+            regH = Math.max(0, texture.getHeight() - regY);
+        }
+        if (regW <= 0 || regH <= 0) {
+            return null;
+        }
+        TextureRegion region = new TextureRegion(texture, regX, regY, regW, regH);
         regions.put(key, region);
         return region;
     }
@@ -268,29 +307,56 @@ public final class SpriteDrawer implements Disposable {
         if (name == null) {
             return null;
         }
-        String path = imageFolder + "/" + name;
-        FileHandle file = Gdx.files.internal(path);
-        if (!file.exists() && imageScale > 1) {
-            warnOnce(imageId, "falta " + path + "; se usa la version original");
-            file = Gdx.files.internal(GraphicsSettings.ORIGINAL_FOLDER + "/" + name);
-        }
-        if (!file.exists()) {
-            log("no existe la imagen " + path);
-            return null;
-        }
-        Texture texture = imageScale > 1
-                ? new Texture(file, true)
-                : new Texture(file);
+
+        Texture texture = null;
+        int scale = 1;
+
         if (imageScale > 1) {
-            // HD: el atlas se reduce (8x -> tamano logico) al dibujar, asi que conviene
-            // filtrar linealmente y usar mipmaps para evitar aliasing.
-            texture.setFilter(Texture.TextureFilter.MipMapLinearNearest,
-                    Texture.TextureFilter.Linear);
-        } else {
-            texture.setFilter(Texture.TextureFilter.Nearest,
-                    Texture.TextureFilter.Nearest);
+            String hdPath = imageFolder + "/" + name;
+            FileHandle hdFile = Gdx.files.internal(hdPath);
+            if (hdFile.exists()) {
+                try {
+                    texture = new Texture(hdFile, true);
+                    texture.setFilter(Texture.TextureFilter.MipMapLinearNearest,
+                            Texture.TextureFilter.Linear);
+                    scale = imageScale;
+                } catch (Throwable t) {
+                    warnOnce(imageId, "error cargando HD " + hdPath + " (" + t.getMessage()
+                            + "); se intentara la version original");
+                    if (texture != null) {
+                        try {
+                            texture.dispose();
+                        } catch (Throwable ignored) {
+                        }
+                        texture = null;
+                    }
+                }
+            } else {
+                warnOnce(imageId, "falta " + hdPath + "; se usa la version original");
+            }
         }
-        textures.put(imageId, texture);
+
+        if (texture == null) {
+            String origPath = GraphicsSettings.ORIGINAL_FOLDER + "/" + name;
+            FileHandle origFile = Gdx.files.internal(origPath);
+            if (origFile.exists()) {
+                try {
+                    texture = new Texture(origFile);
+                    texture.setFilter(Texture.TextureFilter.Nearest,
+                            Texture.TextureFilter.Nearest);
+                    scale = 1;
+                } catch (Throwable t) {
+                    log("error cargando imagen original " + origPath + ": " + t.getMessage());
+                }
+            } else {
+                log("no existe la imagen " + origPath);
+            }
+        }
+
+        if (texture != null) {
+            textures.put(imageId, texture);
+            textureScales.put(imageId, scale);
+        }
         return texture;
     }
 
@@ -330,6 +396,7 @@ public final class SpriteDrawer implements Disposable {
             t.dispose();
         }
         textures.clear();
+        textureScales.clear();
         regions.clear();
     }
 }

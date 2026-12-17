@@ -12,6 +12,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.IntMap;
@@ -30,35 +31,57 @@ import com.bouncetales.render.SpriteDrawer;
 import com.bouncetales.util.ScreenshotCapture;
 import com.bouncetales.world.Entity;
 
+import java.util.Comparator;
+
 /**
- * Visor de sprites para el artista: galeria de todos los sprites de {@code sprites.json}
- * (descriptores 0..325 y prefabs 326+) con su recorte, pivote y uso en los niveles.
+ * Visor de sprites para el artista, organizado por <b>imagen</b>: en el panel derecho se
+ * elige un PNG de {@code sprites.json} y dentro de el se recorren todos los recortes que
+ * se usan de esa imagen (descriptores y prefabs simples), seguidos de los prefabs
+ * compuestos y animaciones cuyo primer recorte cae en esa imagen.
+ *
+ * <pre>
+ *   #31 ah.png (29)
+ *     rec 1/25  #2    105,65  20x20
+ *     rec 2/25  #6    58,81   47x22
+ *     ...
+ *     compuesto #330
+ *   #32 ai.png (2)
+ * </pre>
  *
  * <p>Es una herramienta de desarrollo, no forma parte del juego:
  * <ul>
- *   <li>IZQ/DER (o A/D): sprite anterior/siguiente; ARR/ABA (W/S): +-10.</li>
+ *   <li>IZQ/DER (o A/D): imagen anterior/siguiente.</li>
+ *   <li>ARR/ABA (W/S): recorte anterior/siguiente dentro de la imagen; REPAG/AVPAG +-10.</li>
  *   <li>+/-: zoom; 0: ajustar a la ventana; ESPACIO: siguiente fotograma de una animacion.</li>
- *   <li>G: rejilla de pixeles; ESC: volver al menu.</li>
+ *   <li>G: rejilla de pixeles; clic en una fila del arbol para seleccionarla; rueda sobre
+ *       el arbol para desplazarlo; ESC: volver.</li>
  * </ul>
  *
  * <p>Siempre usa los atlas originales ({@code images/}, 1x) para que las coordenadas que
  * muestra sean las del fichero que el artista tiene que ampliar. Se abre desde el menu con
- * {@code V}; acepta {@code -Dbounce.sprite=<id>} para arrancar en un sprite concreto y
- * {@code -Dbounce.viewerKeys=...} para automatizar la navegacion en las pruebas.
+ * {@code V}; acepta {@code -Dbounce.sprite=<id>} para arrancar en el recorte que contiene
+ * ese sprite y {@code -Dbounce.viewerKeys=...} para automatizar la navegacion en las pruebas.
  */
 public final class SpriteViewerScreen implements Screen {
 
     private static final String SPRITE_BANK = "sprites/sprites.json";
 
-    /** Lienzo propio del visor: mas ancho que el juego para la columna de informacion. */
-    private static final int VIEW_WIDTH = 480;
-    private static final int VIEW_HEIGHT = 320;
+    /** Lienzo propio del visor: mas ancho que el juego para el arbol de imagenes. */
+    private static final int VIEW_WIDTH = 560;
+    private static final int VIEW_HEIGHT = 336;
 
-    private static final float MARGIN = 12f;
+    private static final float MARGIN = 10f;
     private static final float HEADER_H = 30f;
     private static final float FOOTER_H = 24f;
-    private static final float PANEL_W = 190f;
-    private static final float ATLAS_H = 96f;
+    /** Ancho del arbol de imagenes (panel derecho). */
+    private static final float PANEL_W = 214f;
+    /** Franja inferior izquierda: atlas + datos del recorte. */
+    private static final float BOTTOM_H = 88f;
+    private static final float ATLAS_W = 132f;
+    /** Alto de cada fila del arbol. */
+    private static final float ROW_H = 13f;
+    /** Cabecera fija dentro del panel del arbol. */
+    private static final float TREE_HEAD_H = 18f;
 
     private static final float GOLD_R = 1f;
     private static final float GOLD_G = 0.85f;
@@ -93,9 +116,18 @@ public final class SpriteViewerScreen implements Screen {
     private SpriteDrawer drawer;
     private ScreenTransform transform;
     private Usage usage;
+    private final Vector3 unproject = new Vector3();
 
-    private int[] ids = new int[0];
-    private int index;
+    /** Imagenes que tienen al menos un recorte, ordenadas por id. */
+    private Array<ImageGroup> groups = new Array<>();
+    /** Filas visibles del arbol: cabecera de imagen + recortes de la imagen abierta. */
+    private final Array<Row> rows = new Array<>();
+
+    private int groupIndex;
+    private int entryIndex;
+    private int selectedRow;
+    private int treeScroll;
+
     private int currentId = -1;
     private Frame frame;
     private int frameIndex;
@@ -112,12 +144,18 @@ public final class SpriteViewerScreen implements Screen {
     private final Rectangle scissor = new Rectangle();
 
     private float panelX;
+    private float panelY;
+    private float panelH;
     private float previewX;
     private float previewY;
     private float previewW;
     private float previewH;
+    private float atlasX;
     private float atlasY;
+    private float atlasW;
     private float atlasH;
+    private float infoX;
+    private float infoW;
 
     public SpriteViewerScreen(BounceTalesGame game) {
         this.game = game;
@@ -148,22 +186,17 @@ public final class SpriteViewerScreen implements Screen {
         String json = Gdx.files.internal(SPRITE_BANK).readString("UTF-8");
         bank = SpriteBank.parse(json);
         drawer = new SpriteDrawer(bank, transform);
-        ids = bank.spriteIds();
+        buildGroups();
 
         int initial = Integer.getInteger("bounce.sprite", -1);
         if (initial >= 0) {
-            for (int i = 0; i < ids.length; i++) {
-                if (ids[i] == initial) {
-                    index = i;
-                    break;
-                }
-            }
+            selectSprite(initial);
         }
         usage = Usage.cached(json);
-        refresh();
+        applySelection(true);
 
-        Gdx.app.log("Viewer", "sprites: " + ids.length + " (" + bank.descriptorCount()
-                + " descriptores, " + bank.prefabCount() + " prefabs); uso indexado en "
+        Gdx.app.log("Viewer", "sprites: " + bank.descriptorCount() + " descriptores + "
+                + bank.prefabCount() + " prefabs en " + groups.size + " imagenes; uso indexado en "
                 + usage.levelCount + " niveles");
     }
 
@@ -197,6 +230,7 @@ public final class SpriteViewerScreen implements Screen {
         drawChrome();
         drawPreview();
         drawAtlas();
+        drawTree();
         drawTexts();
 
         renderedFrames++;
@@ -208,24 +242,52 @@ public final class SpriteViewerScreen implements Screen {
         }
     }
 
-    // ------------------------------------------------------------------ navegacion
+    // ------------------------------------------------------------------ seleccion
 
-    private void move(int delta) {
-        if (ids.length == 0) {
+    private void moveImage(int delta) {
+        if (groups.size == 0) {
             return;
         }
-        index = Math.floorMod(index + delta, ids.length);
-        refresh();
+        groupIndex = Math.floorMod(groupIndex + delta, groups.size);
+        entryIndex = 0;
+        applySelection(true);
     }
 
-    private void refresh() {
-        if (ids.length == 0) {
-            currentId = -1;
-            frame = new Frame(-1, 0, 0, 16, 16, 0, 0, false);
+    private void moveEntry(int delta) {
+        ImageGroup group = group();
+        if (group == null || group.entries.size == 0) {
             return;
         }
-        index = Math.floorMod(index, ids.length);
-        currentId = ids[index];
+        entryIndex = Math.floorMod(entryIndex + delta, group.entries.size);
+        applySelection(true);
+    }
+
+    /** Busca el sprite en el arbol (lo usa {@code -Dbounce.sprite}); si no, no cambia nada. */
+    private void selectSprite(int spriteId) {
+        for (int gi = 0; gi < groups.size; gi++) {
+            ImageGroup group = groups.get(gi);
+            for (int ei = 0; ei < group.entries.size; ei++) {
+                if (group.entries.get(ei).spriteId == spriteId) {
+                    groupIndex = gi;
+                    entryIndex = ei;
+                    return;
+                }
+            }
+        }
+        Gdx.app.log("Viewer", "el sprite " + spriteId + " no aparece en ninguna imagen");
+    }
+
+    private void applySelection(boolean rebuild) {
+        ImageGroup group = group();
+        if (group == null || group.entries.size == 0) {
+            currentId = -1;
+            frame = new Frame(-1, 0, 0, 16, 16, 0, 0, false);
+            rows.clear();
+            return;
+        }
+        entryIndex = Math.max(0, Math.min(entryIndex, group.entries.size - 1));
+        Entry entry = group.entries.get(entryIndex);
+        currentId = entry.spriteId;
         frameIndex = 0;
         frame = frameFor(currentId, 0, 0);
         if (frame == null) {
@@ -233,6 +295,9 @@ public final class SpriteViewerScreen implements Screen {
         }
         if (autoZoom) {
             autoFit();
+        }
+        if (rebuild) {
+            rebuildRows();
         }
     }
 
@@ -296,33 +361,35 @@ public final class SpriteViewerScreen implements Screen {
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.LEFT)
                 || Gdx.input.isKeyJustPressed(Input.Keys.A)) {
-            move(-1);
+            moveImage(-1);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.RIGHT)
                 || Gdx.input.isKeyJustPressed(Input.Keys.D)) {
-            move(1);
+            moveImage(1);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.UP)
                 || Gdx.input.isKeyJustPressed(Input.Keys.W)) {
-            move(-10);
+            moveEntry(-1);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.DOWN)
                 || Gdx.input.isKeyJustPressed(Input.Keys.S)) {
-            move(10);
+            moveEntry(1);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.PAGE_UP)) {
-            move(-50);
+            moveEntry(-10);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.PAGE_DOWN)) {
-            move(50);
+            moveEntry(10);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.HOME)) {
-            index = 0;
-            refresh();
+            groupIndex = 0;
+            entryIndex = 0;
+            applySelection(true);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.END)) {
-            index = Math.max(0, ids.length - 1);
-            refresh();
+            groupIndex = Math.max(0, groups.size - 1);
+            entryIndex = 0;
+            applySelection(true);
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.PLUS)
                 || Gdx.input.isKeyJustPressed(Input.Keys.EQUALS)
@@ -344,6 +411,48 @@ public final class SpriteViewerScreen implements Screen {
         if (Gdx.input.isKeyJustPressed(Input.Keys.G)) {
             grid = !grid;
         }
+        int wheel = (int) Math.signum(Gdx.input.getDeltaY());
+        if (wheel != 0 && pointerOverTree()) {
+            scrollTree(-wheel * 3);
+        }
+        if (Gdx.input.justTouched()) {
+            clickTree();
+        }
+    }
+
+    /** {@code true} si el puntero esta sobre el panel del arbol. */
+    private boolean pointerOverTree() {
+        unproject.set(Gdx.input.getX(), Gdx.input.getY(), 0f);
+        viewport.unproject(unproject);
+        return unproject.x >= panelX && unproject.x <= panelX + PANEL_W
+                && unproject.y >= panelY && unproject.y <= panelY + panelH;
+    }
+
+    /** Desplaza la ventana del arbol sin cambiar la seleccion (rueda del raton). */
+    private void scrollTree(int amount) {
+        int max = Math.max(0, rows.size - visibleRows());
+        treeScroll = Math.max(0, Math.min(treeScroll + amount, max));
+    }
+
+    /** Selecciona la fila del arbol que hay bajo el puntero (si se pulso sobre el panel). */
+    private void clickTree() {
+        unproject.set(Gdx.input.getX(), Gdx.input.getY(), 0f);
+        viewport.unproject(unproject);
+        if (unproject.x < panelX || unproject.x > panelX + PANEL_W) {
+            return;
+        }
+        float rowsTop = panelY + panelH - TREE_HEAD_H;
+        if (unproject.y < panelY || unproject.y > rowsTop) {
+            return;
+        }
+        int index = treeScroll + (int) ((rowsTop - unproject.y) / ROW_H);
+        if (index < 0 || index >= rows.size) {
+            return;
+        }
+        Row row = rows.get(index);
+        groupIndex = row.groupIndex;
+        entryIndex = row.header ? 0 : row.entryIndex;
+        applySelection(true);
     }
 
     private void dispatchScriptedKeys() {
@@ -356,16 +465,16 @@ public final class SpriteViewerScreen implements Screen {
             Gdx.app.log("Viewer", "tecla simulada: " + c);
             switch (c) {
                 case 'L':
-                    move(-1);
+                    moveImage(-1);
                     break;
                 case 'R':
-                    move(1);
+                    moveImage(1);
                     break;
                 case 'U':
-                    move(-10);
+                    moveEntry(-1);
                     break;
                 case 'D':
-                    move(10);
+                    moveEntry(1);
                     break;
                 case 'F':
                     changeFrame(1);
@@ -408,8 +517,11 @@ public final class SpriteViewerScreen implements Screen {
         shapes.rect(0f, worldHeight - HEADER_H, worldWidth, HEADER_H);
         shapes.rect(0f, 0f, worldWidth, FOOTER_H);
 
-        shapes.setColor(1f, 1f, 1f, 0.035f);
-        shapes.rect(panelX - 6f, previewY - 4f, PANEL_W + 12f, previewH + 8f);
+        // Panel del arbol y caja de vista previa.
+        shapes.setColor(0.07f, 0.085f, 0.13f, 1f);
+        shapes.rect(panelX, panelY, PANEL_W, panelH);
+        shapes.setColor(1f, 1f, 1f, 0.03f);
+        shapes.rect(previewX - 4f, previewY - 4f, previewW + 8f, previewH + 8f);
 
         shapes.setColor(1f, 0.83f, 0.25f, 0.75f);
         shapes.rect(MARGIN, worldHeight - HEADER_H, worldWidth - MARGIN * 2f, 1f);
@@ -421,7 +533,12 @@ public final class SpriteViewerScreen implements Screen {
         shapes.begin(ShapeRenderer.ShapeType.Line);
         shapes.setColor(0.3f, 0.5f, 0.65f, 0.9f);
         shapes.rect(previewX, previewY, previewW, previewH);
-        shapes.rect(panelX, atlasY, PANEL_W, atlasH);
+        shapes.rect(atlasX, atlasY, atlasW, atlasH);
+        shapes.setColor(1f, 0.83f, 0.25f, 0.35f);
+        shapes.rect(panelX, panelY, PANEL_W, panelH);
+        shapes.setColor(1f, 0.83f, 0.25f, 0.2f);
+        shapes.line(panelX, panelY + panelH - TREE_HEAD_H,
+                panelX + PANEL_W, panelY + panelH - TREE_HEAD_H);
         shapes.end();
     }
 
@@ -513,7 +630,7 @@ public final class SpriteViewerScreen implements Screen {
         shapes.setProjectionMatrix(camera.combined);
     }
 
-    /** Miniatura del atlas completo con el recorte actual resaltado. */
+    /** Miniatura de la imagen completa con el recorte actual resaltado. */
     private void drawAtlas() {
         if (frame.imageId < 0) {
             return;
@@ -523,11 +640,11 @@ public final class SpriteViewerScreen implements Screen {
             return;
         }
         float pad = 6f;
-        float fit = Math.min((PANEL_W - pad * 2f) / texture.getWidth(),
+        float fit = Math.min((atlasW - pad * 2f) / texture.getWidth(),
                 (atlasH - pad * 2f) / texture.getHeight());
         float drawW = texture.getWidth() * fit;
         float drawH = texture.getHeight() * fit;
-        float drawX = panelX + (PANEL_W - drawW) * 0.5f;
+        float drawX = atlasX + (atlasW - drawW) * 0.5f;
         float drawY = atlasY + (atlasH - drawH) * 0.5f;
 
         batch.begin();
@@ -557,6 +674,70 @@ public final class SpriteViewerScreen implements Screen {
         shapes.end();
     }
 
+    /** Arbol de imagenes con los recortes de la imagen abierta. */
+    private void drawTree() {
+        float rowsTop = panelY + panelH - TREE_HEAD_H;
+        int visible = visibleRows();
+
+        // Fondos de las filas seleccionadas.
+        enableBlending();
+        shapes.begin(ShapeRenderer.ShapeType.Filled);
+        for (int i = 0; i < visible; i++) {
+            int rowIndex = treeScroll + i;
+            if (rowIndex >= rows.size) {
+                break;
+            }
+            Row row = rows.get(rowIndex);
+            float rowY = rowsTop - (i + 1) * ROW_H;
+            if (row.header) {
+                if (row.groupIndex == groupIndex) {
+                    shapes.setColor(1f, 0.83f, 0.25f, 0.16f);
+                    shapes.rect(panelX + 1f, rowY, PANEL_W - 2f, ROW_H);
+                    shapes.setColor(1f, 0.83f, 0.25f, 0.9f);
+                    shapes.rect(panelX + 1f, rowY, 2f, ROW_H);
+                }
+            } else if (row.groupIndex == groupIndex && row.entryIndex == entryIndex) {
+                shapes.setColor(0.35f, 0.85f, 1f, 0.22f);
+                shapes.rect(panelX + 1f, rowY, PANEL_W - 2f, ROW_H);
+                shapes.setColor(0.4f, 0.9f, 1f, 1f);
+                shapes.rect(panelX + 1f, rowY, 2f, ROW_H);
+            }
+        }
+        shapes.end();
+
+        batch.begin();
+        ImageGroup group = group();
+        font.getData().setScale(0.42f * textScale);
+        font.setColor(GOLD_R, GOLD_G, GOLD_B, 1f);
+        font.draw(batch, group == null ? "Sin imagenes" : group.caption(),
+                panelX + 7f, panelY + panelH - 5f);
+
+        int maxChars = Math.max(8, (int) ((PANEL_W - 14f) / 2.6f));
+        font.getData().setScale(0.38f * textScale);
+        for (int i = 0; i < visible; i++) {
+            int rowIndex = treeScroll + i;
+            if (rowIndex >= rows.size) {
+                break;
+            }
+            Row row = rows.get(rowIndex);
+            float rowY = rowsTop - (i + 1) * ROW_H;
+            if (row.header) {
+                if (row.groupIndex == groupIndex) {
+                    font.setColor(1f, 0.93f, 0.72f, 1f);
+                } else {
+                    font.setColor(0.62f, 0.82f, 0.95f, 1f);
+                }
+            } else if (row.groupIndex == groupIndex && row.entryIndex == entryIndex) {
+                font.setColor(1f, 1f, 1f, 1f);
+            } else {
+                font.setColor(TEXT_R, TEXT_G, TEXT_B, 0.82f);
+            }
+            font.draw(batch, clip(row.label, maxChars), panelX + 8f,
+                    rowY + ROW_H - 3f);
+        }
+        batch.end();
+    }
+
     private void drawTexts() {
         batch.begin();
 
@@ -564,105 +745,95 @@ public final class SpriteViewerScreen implements Screen {
         font.setColor(GOLD_R, GOLD_G, GOLD_B, 1f);
         font.draw(batch, "VISOR DE SPRITES", MARGIN, worldHeight - 11f);
 
-        font.getData().setScale(0.52f * textScale);
+        ImageGroup group = group();
+        font.getData().setScale(0.5f * textScale);
         font.setColor(0.85f, 0.95f, 1f, 1f);
-        centered("Sprite " + (ids.length == 0 ? 0 : index + 1) + " / " + ids.length,
-                worldHeight - 11f);
+        String center = group == null ? "sin sprites"
+                : "Imagen " + (groupIndex + 1) + " / " + groups.size
+                + "   pieza " + (entryIndex + 1) + " / " + group.entries.size;
+        centered(center, worldHeight - 11f);
 
         font.getData().setScale(0.42f * textScale);
         font.setColor(0.55f, 0.8f, 0.95f, 1f);
-        String mode = "ORIGINALES 1x";
+        String mode = drawer.imageScale() > 1
+                ? "HD x" + drawer.imageScale()
+                : "ORIGINALES 1x";
         glyphs.setText(font, mode);
         font.draw(batch, glyphs, worldWidth - MARGIN - glyphs.width, worldHeight - 11f);
 
         font.getData().setScale(0.36f * textScale);
         font.setColor(0.75f, 0.85f, 0.9f, 1f);
-        centered("IZQ/DER navegar   ARR/ABA +-10   +/- zoom   0 ajustar"
-                + "   ESPACIO frame   G rejilla   ESC volver", 13f);
+        centered("IZQ/DER imagen   ARR/ABA recorte   REPAG/AVPAG +-10"
+                + "   +/- zoom   0 ajustar   ESPACIO frame   G rejilla   ESC volver", 13f);
 
         drawInfo();
-
-        font.getData().setScale(0.4f * textScale);
-        font.setColor(0.55f, 0.8f, 0.95f, 1f);
-        font.draw(batch, "Recorte en el atlas (images)", panelX + 8f,
-                atlasY + atlasH + 11f);
 
         batch.end();
     }
 
+    /** Datos del recorte seleccionado, en la franja de la derecha del atlas. */
     private void drawInfo() {
-        float x = panelX + 8f;
-        float y = worldHeight - HEADER_H - 6f;
+        float x = infoX;
+        float y = atlasY + atlasH - 4f;
+        int maxChars = Math.max(12, (int) (infoW / 2.6f));
 
-        if (currentId < 0) {
+        ImageGroup group = group();
+        Entry entry = entry();
+        if (group == null || entry == null) {
             infoLine(x, y, "Sin sprites", GOLD_R, GOLD_G, GOLD_B);
             return;
         }
 
-        if (currentId < SpriteBank.FIRST_PREFAB_ID) {
-            SpriteDescriptor d = bank.descriptor(currentId);
-            if (d == null) {
-                return;
-            }
-            y = infoLine(x, y, "ID " + d.id + "  descriptor", GOLD_R, GOLD_G, GOLD_B);
-            y = infoLine(x, y, "Imagen: " + nameOf(d.imageId) + "  (#" + d.imageId + ")",
+        String type = entry.kind < 0 ? "recorte"
+                : entry.kind == Prefab.COMPOUND ? "compuesto" : "animacion";
+        y = infoLine(x, y, clip("#" + currentId + "  " + type + "  ·  " + group.name,
+                maxChars), GOLD_R, GOLD_G, GOLD_B);
+
+        if (currentId < SpriteBank.FIRST_PREFAB_ID || entry.kind == Prefab.SIMPLE) {
+            y = infoLine(x, y, clip("recorte " + frame.srcX + ", " + frame.srcY
+                    + "   " + frame.width + " x " + frame.height, maxChars),
                     TEXT_R, TEXT_G, TEXT_B);
-            y = infoLine(x, y, "Recorte: " + d.srcX + ", " + d.srcY,
+            y = infoLine(x, y, clip("pivote " + frame.offsetX + ", " + frame.offsetY,
+                    maxChars), TEXT_R, TEXT_G, TEXT_B);
+        } else if (entry.kind == Prefab.COMPOUND) {
+            Prefab p = bank.prefab(currentId);
+            y = infoLine(x, y, clip("caja " + frame.width + " x " + frame.height
+                    + "   " + (p != null ? p.partSprite.length : 0) + " partes", maxChars),
                     TEXT_R, TEXT_G, TEXT_B);
-            y = infoLine(x, y, "Tamano: " + d.width + " x " + d.height,
-                    TEXT_R, TEXT_G, TEXT_B);
-            y = infoLine(x, y, "Pivote: " + d.offsetX + ", " + d.offsetY,
-                    TEXT_R, TEXT_G, TEXT_B);
+            y = infoLine(x, y, clip("pivote caja " + frame.offsetX + ", " + frame.offsetY,
+                    maxChars), TEXT_R, TEXT_G, TEXT_B);
         } else {
             Prefab p = bank.prefab(currentId);
-            if (p == null) {
-                return;
-            }
-            y = infoLine(x, y, "ID " + p.id + "  prefab", GOLD_R, GOLD_G, GOLD_B);
-            y = infoLine(x, y, "Tipo: " + kindName(p.kind), TEXT_R, TEXT_G, TEXT_B);
-            if (p.kind == Prefab.SIMPLE) {
-                y = infoLine(x, y, "Imagen: " + nameOf(p.imageId) + "  (#" + p.imageId + ")",
+            int count = p != null ? Math.max(1, p.frames.length) : 1;
+            y = infoLine(x, y, clip("frames " + count + "   fotograma "
+                    + (frameIndex + 1) + "/" + count, maxChars),
+                    TEXT_R, TEXT_G, TEXT_B);
+            if (p != null && p.frames.length > 0) {
+                int base = p.frames[Math.floorMod(frameIndex, p.frames.length)];
+                y = infoLine(x, y, clip("base #" + base, maxChars),
                         TEXT_R, TEXT_G, TEXT_B);
-                y = infoLine(x, y, "Recorte: " + p.srcX + ", " + p.srcY,
-                        TEXT_R, TEXT_G, TEXT_B);
-                y = infoLine(x, y, "Tamano: " + p.width + " x " + p.height,
-                        TEXT_R, TEXT_G, TEXT_B);
-                y = infoLine(x, y, "Pivote: " + p.offsetX + ", " + p.offsetY,
-                        TEXT_R, TEXT_G, TEXT_B);
-            } else if (p.kind == Prefab.COMPOUND) {
-                y = infoLine(x, y, "Caja: " + p.boxWidth + " x " + p.boxHeight,
-                        TEXT_R, TEXT_G, TEXT_B);
-                y = infoLine(x, y, "Partes: " + p.partSprite.length,
-                        TEXT_R, TEXT_G, TEXT_B);
-                y = infoLine(x, y, "Pivote caja: " + p.boxOffsetX + ", " + p.boxOffsetY,
-                        TEXT_R, TEXT_G, TEXT_B);
-            } else {
-                int count = Math.max(1, p.frames.length);
-                y = infoLine(x, y, "Frames: " + count, TEXT_R, TEXT_G, TEXT_B);
-                y = infoLine(x, y, "Frame: " + (frameIndex + 1) + " / " + count,
-                        TEXT_R, TEXT_G, TEXT_B);
-                y = infoLine(x, y, "Base: " + (p.frames.length > 0
-                        ? p.frames[frameIndex] : "-"), TEXT_R, TEXT_G, TEXT_B);
             }
         }
 
-        Texture texture = frame.imageId >= 0 ? drawer.atlasTexture(frame.imageId) : null;
-        y = infoLine(x, y, "Atlas: " + (texture != null
-                ? texture.getWidth() + " x " + texture.getHeight() : "?"),
-                TEXT_R, TEXT_G, TEXT_B);
-        y = infoLine(x, y, clip("Uso: " + usageLevels(currentId), 46),
+        if (!frame.compound) {
+            Texture texture = frame.imageId >= 0 ? drawer.atlasTexture(frame.imageId) : null;
+            y = infoLine(x, y, clip("atlas " + (texture != null
+                    ? texture.getWidth() + " x " + texture.getHeight() : "?"), maxChars),
+                    TEXT_R, TEXT_G, TEXT_B);
+        }
+        y = infoLine(x, y, clip("uso: " + usageLevels(currentId), maxChars),
                 TEXT_R, TEXT_G, TEXT_B);
         String prefabs = usagePrefabs(currentId);
         if (prefabs != null) {
-            infoLine(x, y, clip("En prefabs: " + prefabs, 46), TEXT_R, TEXT_G, TEXT_B);
+            infoLine(x, y, clip("prefabs: " + prefabs, maxChars), TEXT_R, TEXT_G, TEXT_B);
         }
     }
 
     private float infoLine(float x, float y, String text, float r, float g, float b) {
-        font.getData().setScale(0.44f * textScale);
+        font.getData().setScale(0.4f * textScale);
         font.setColor(r, g, b, 1f);
         font.draw(batch, text, x, y);
-        return y - 13f;
+        return y - 12f;
     }
 
     private void centered(String text, float y) {
@@ -676,22 +847,136 @@ public final class SpriteViewerScreen implements Screen {
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
     }
 
+    // ------------------------------------------------------------------ arbol
+
+    private ImageGroup group() {
+        return groups.size == 0 ? null : groups.get(Math.floorMod(groupIndex, groups.size));
+    }
+
+    private Entry entry() {
+        ImageGroup group = group();
+        return group == null || group.entries.size == 0
+                ? null : group.entries.get(Math.floorMod(entryIndex, group.entries.size));
+    }
+
+    private int visibleRows() {
+        return Math.max(1, (int) ((panelH - TREE_HEAD_H) / ROW_H));
+    }
+
+    private void rebuildRows() {
+        rows.clear();
+        selectedRow = 0;
+        int headerRow = 0;
+        for (int gi = 0; gi < groups.size; gi++) {
+            ImageGroup group = groups.get(gi);
+            rows.add(new Row(true, gi, -1, group.headerLabel()));
+            if (gi != groupIndex) {
+                continue;
+            }
+            headerRow = rows.size - 1;
+            for (int ei = 0; ei < group.entries.size; ei++) {
+                rows.add(new Row(false, gi, ei, group.entries.get(ei).label));
+                if (ei == entryIndex) {
+                    selectedRow = rows.size - 1;
+                }
+            }
+        }
+        ensureVisible();
+        if (entryIndex == 0) {
+            // Al entrar en una imagen, deja su cabecera arriba para ver los recortes debajo.
+            treeScroll = Math.min(headerRow, Math.max(0, rows.size - visibleRows()));
+        }
+    }
+
+    private void ensureVisible() {
+        int visible = visibleRows();
+        if (selectedRow < treeScroll) {
+            treeScroll = selectedRow;
+        } else if (selectedRow >= treeScroll + visible) {
+            treeScroll = selectedRow - visible + 1;
+        }
+        int max = Math.max(0, rows.size - visible);
+        treeScroll = Math.max(0, Math.min(treeScroll, max));
+    }
+
+    private void buildGroups() {
+        IntMap<ImageGroup> byImage = new IntMap<>();
+        int[] spriteIds = bank.spriteIds();
+
+        // 1) Recortes directos: descriptores y prefabs simples.
+        for (int id : spriteIds) {
+            if (id < SpriteBank.FIRST_PREFAB_ID) {
+                SpriteDescriptor d = bank.descriptor(id);
+                if (d != null) {
+                    addCrop(byImage, d.imageId, id, d.srcX, d.srcY,
+                            d.width, d.height, d.offsetX, d.offsetY);
+                }
+            } else {
+                Prefab p = bank.prefab(id);
+                if (p != null && p.kind == Prefab.SIMPLE) {
+                    addCrop(byImage, p.imageId, id, p.srcX, p.srcY,
+                            p.width, p.height, p.offsetX, p.offsetY);
+                }
+            }
+        }
+
+        // 2) Orden espacial: barrido del atlas de arriba abajo y de izquierda a derecha.
+        groups = new Array<>();
+        for (ImageGroup group : byImage.values()) {
+            group.crops.sort(CROP_ORDER);
+            group.buildCropEntries();
+            groups.add(group);
+        }
+        groups.sort((a, b) -> Integer.compare(a.imageId, b.imageId));
+
+        // 3) Compuestos y animaciones, bajo la imagen de su primer recorte.
+        for (int id : spriteIds) {
+            if (id < SpriteBank.FIRST_PREFAB_ID) {
+                continue;
+            }
+            Prefab p = bank.prefab(id);
+            if (p == null || p.kind == Prefab.SIMPLE) {
+                continue;
+            }
+            int imageId = primaryImageId(id, 0);
+            ImageGroup group = imageId < 0 ? null : byImage.get(imageId);
+            if (group != null) {
+                group.entries.add(Entry.composed(id, p));
+            }
+        }
+    }
+
+    private void addCrop(IntMap<ImageGroup> byImage, int imageId, int spriteId,
+                         int srcX, int srcY, int width, int height, int offsetX, int offsetY) {
+        if (imageId < 0 || width <= 0 || height <= 0) {
+            return;
+        }
+        ImageGroup group = byImage.get(imageId);
+        if (group == null) {
+            group = new ImageGroup(imageId, nameOf(imageId));
+            byImage.put(imageId, group);
+        }
+        group.crops.add(new Crop(spriteId, srcX, srcY, width, height, offsetX, offsetY));
+    }
+
+    private static final Comparator<Crop> CROP_ORDER = (a, b) -> {
+        if (a.srcY != b.srcY) {
+            return Integer.compare(a.srcY, b.srcY);
+        }
+        if (a.srcX != b.srcX) {
+            return Integer.compare(a.srcX, b.srcX);
+        }
+        if (a.width != b.width) {
+            return Integer.compare(b.width, a.width);
+        }
+        return Integer.compare(a.spriteId, b.spriteId);
+    };
+
     // ------------------------------------------------------------------ datos
 
     private String nameOf(int imageId) {
         String name = bank.imageName(imageId);
         return name != null ? name : "?";
-    }
-
-    private static String kindName(int kind) {
-        switch (kind) {
-            case Prefab.SIMPLE:
-                return "simple";
-            case Prefab.COMPOUND:
-                return "compuesto";
-            default:
-                return "animacion";
-        }
     }
 
     private String usageLevels(int id) {
@@ -845,6 +1130,103 @@ public final class SpriteViewerScreen implements Screen {
         }
     }
 
+    /** Una imagen PNG con todos sus recortes y los prefabs que empiezan en ella. */
+    private static final class ImageGroup {
+        final int imageId;
+        final String name;
+        final Array<Crop> crops = new Array<>();
+        final Array<Entry> entries = new Array<>();
+
+        ImageGroup(int imageId, String name) {
+            this.imageId = imageId;
+            this.name = name;
+        }
+
+        void buildCropEntries() {
+            entries.clear();
+            for (int i = 0; i < crops.size; i++) {
+                Crop crop = crops.get(i);
+                entries.add(Entry.crop(crop, i + 1, crops.size));
+            }
+        }
+
+        String headerLabel() {
+            return "#" + imageId + "  " + name + "  (" + entries.size + ")";
+        }
+
+        /** Cabecera fija del panel: imagen abierta y cuantos recortes/prefabs tiene. */
+        String caption() {
+            int composed = entries.size - crops.size;
+            String counts = composed > 0
+                    ? crops.size + " rec + " + composed + " comp"
+                    : crops.size + " rec";
+            return "#" + imageId + "  " + name + "   " + counts;
+        }
+    }
+
+    /** Un recorte concreto del PNG (coordenadas 1x) y el sprite que lo dibuja. */
+    private static final class Crop {
+        final int spriteId;
+        final int srcX;
+        final int srcY;
+        final int width;
+        final int height;
+        final int offsetX;
+        final int offsetY;
+
+        Crop(int spriteId, int srcX, int srcY, int width, int height,
+             int offsetX, int offsetY) {
+            this.spriteId = spriteId;
+            this.srcX = srcX;
+            this.srcY = srcY;
+            this.width = width;
+            this.height = height;
+            this.offsetX = offsetX;
+            this.offsetY = offsetY;
+        }
+    }
+
+    /** Fila del arbol: cabecera de imagen o una pieza (recorte/compuesto/animacion). */
+    private static final class Entry {
+        final int spriteId;
+        final int kind;
+        final String label;
+
+        private Entry(int spriteId, int kind, String label) {
+            this.spriteId = spriteId;
+            this.kind = kind;
+            this.label = label;
+        }
+
+        static Entry crop(Crop crop, int index, int count) {
+            return new Entry(crop.spriteId, -1, "  rec " + index + "/" + count
+                    + "  #" + crop.spriteId + "  " + crop.width + "x" + crop.height);
+        }
+
+        static Entry composed(int spriteId, Prefab prefab) {
+            if (prefab.kind == Prefab.COMPOUND) {
+                return new Entry(spriteId, prefab.kind, "  compuesto #" + spriteId
+                        + "  " + prefab.boxWidth + "x" + prefab.boxHeight);
+            }
+            return new Entry(spriteId, prefab.kind, "  anim #" + spriteId
+                    + "  " + Math.max(1, prefab.frames.length) + "f");
+        }
+    }
+
+    private static final class Row {
+        final boolean header;
+        final int groupIndex;
+        final int entryIndex;
+        final String label;
+
+        Row(boolean header, int groupIndex, int entryIndex, String label) {
+            this.header = header;
+            this.groupIndex = groupIndex;
+            this.entryIndex = entryIndex;
+            this.label = label;
+        }
+    }
+
     /**
      * Indice de uso: que niveles (y con que tag) y que prefabs referencian cada sprite.
      * Se construye una sola vez y se cachea entre aperturas del visor.
@@ -959,13 +1341,29 @@ public final class SpriteViewerScreen implements Screen {
 
     private void layout() {
         panelX = worldWidth - MARGIN - PANEL_W;
+        panelY = FOOTER_H + 4f;
+        panelH = Math.max(60f, worldHeight - HEADER_H - panelY - 4f);
+
+        float leftW = Math.max(80f, panelX - MARGIN - 8f);
+        float bottomY = FOOTER_H + 4f;
+
+        atlasX = MARGIN;
+        atlasY = bottomY;
+        atlasW = Math.min(ATLAS_W, leftW * 0.5f);
+        atlasH = BOTTOM_H;
+
+        infoX = atlasX + atlasW + 8f;
+        infoW = Math.max(40f, leftW - atlasW - 8f);
+
         previewX = MARGIN;
-        previewY = FOOTER_H + 6f;
-        previewW = Math.max(40f, panelX - MARGIN - 12f);
-        previewH = Math.max(40f, worldHeight - HEADER_H - previewY);
-        atlasY = previewY;
-        atlasH = ATLAS_H;
+        previewY = bottomY + BOTTOM_H + 6f;
+        previewW = leftW;
+        previewH = Math.max(40f, worldHeight - HEADER_H - 4f - previewY);
         previewArea.set(previewX, previewY, previewW, previewH);
+
+        if (rows.size > 0) {
+            ensureVisible();
+        }
     }
 
     @Override
@@ -979,7 +1377,7 @@ public final class SpriteViewerScreen implements Screen {
         if (transform != null) {
             transform.resize(worldWidth, worldHeight);
         }
-        if (autoZoom) {
+        if (autoZoom && frame != null) {
             autoFit();
         }
     }

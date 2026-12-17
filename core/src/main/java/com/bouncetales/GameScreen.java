@@ -19,6 +19,7 @@ import com.bouncetales.physics.BallBody;
 import com.bouncetales.physics.CollisionWorld;
 import com.bouncetales.render.Background;
 import com.bouncetales.render.CameraSpring;
+import com.bouncetales.render.DebugOverlay;
 import com.bouncetales.render.GraphicsSettings;
 import com.bouncetales.render.LevelRenderer;
 import com.bouncetales.render.ScreenTransform;
@@ -47,7 +48,7 @@ import com.bouncetales.world.script.TriggerVM;
  *   <li>{@code -Dbounce.menu=false}: arranca directamente sin pasar por el menu.</li>
  *   <li>{@code -Dbounce.autocomplete=true}: completa el nivel al primer paso (pruebas).</li>
  *   <li>{@code -Dbounce.teleport=x,y}: posicion inicial de prueba para la bola.</li>
- *   <li>{@code -Dbounce.debug=true}: dibuja las aristas de colision en rojo (F1 lo alterna).</li>
+ *   <li>{@code -Dbounce.debug=true}: activa el modo debug extendido (F1 cicla: Extendido -> Solo hitboxes -> Off).</li>
  *   <li>{@code -Dbounce.trace=true}: traza posicion/velocidad cada 15 pasos.</li>
  *   <li>{@code -Dbounce.screenshot=... -Dbounce.frames=N}: captura y sale.</li>
  * </ul>
@@ -122,7 +123,8 @@ public final class GameScreen implements Screen {
     private int lastFaceState;
     private boolean faceForced;
 
-    private boolean debug;
+    private DebugOverlay debugOverlay;
+    private int debugMode = DebugOverlay.MODE_OFF;
     private boolean trace;
 
     /** Entrada automatica de prueba: {@code -Dbounce.auto=right|left|jump}. */
@@ -205,20 +207,22 @@ public final class GameScreen implements Screen {
         cameraSpring = new CameraSpring(transform);
         triggerVM = new TriggerVM(level, levelEntities, ball, vars, soundBank);
         hud = new Hud(SCREEN_WIDTH, SCREEN_HEIGHT);
+        debugOverlay = new DebugOverlay();
         if (ball != null) {
             cameraSpring.snap(ball);
         }
         Gdx.app.log("Bounce", "fisica: " + collisionWorld.colliderCount()
                 + " poligonos de colision, bola r=" + (ball != null ? ball.radius() : 0));
 
-        debug = Boolean.getBoolean("bounce.debug");
+        debugMode = Boolean.getBoolean("bounce.debug")
+                ? DebugOverlay.MODE_EXTENDED : DebugOverlay.MODE_OFF;
         trace = Boolean.getBoolean("bounce.trace");
         auto = System.getProperty("bounce.auto");
         if (Boolean.getBoolean("bounce.autocomplete")) {
             vars[0] = 2;
             Gdx.app.log("Bounce", "autocomplete activo: el nivel se completara al primer paso");
         }
-        Gdx.app.log("Bounce", "debug=" + debug + " trace=" + trace + " auto=" + auto);
+        Gdx.app.log("Bounce", "debugMode=" + DebugOverlay.modeName(debugMode) + " trace=" + trace + " auto=" + auto);
 
         screenshotPath = ScreenshotCapture.path();
         screenshotFrame = ScreenshotCapture.frameLimit();
@@ -279,7 +283,8 @@ public final class GameScreen implements Screen {
         camera.update();
 
         if (Gdx.input.isKeyJustPressed(Input.Keys.F1)) {
-            debug = !debug;
+            debugMode = (debugMode + 1) % 3;
+            Gdx.app.log("Bounce", "F1 -> " + DebugOverlay.modeName(debugMode));
         }
 
         if (!dying && !victory) {
@@ -323,7 +328,7 @@ public final class GameScreen implements Screen {
         levelRenderer.setLevelTime(levelTime);
         levelRenderer.render(level);
 
-        if (debug) {
+        if (debugMode != DebugOverlay.MODE_OFF) {
             drawDebug();
         }
         hud.render(batch, spriteDrawer,
@@ -483,6 +488,7 @@ public final class GameScreen implements Screen {
         victory = true;
         victoryTimer = 0f;
         advanceRequested = false;
+        ProgressStore.complete(levelName, levelTime);
         soundBank.stopMusic();
         soundBank.playSound(LevelCatalog.levelCompleteJingleId());
         Gdx.app.log("Bounce", "nivel completado: " + levelName
@@ -718,26 +724,12 @@ public final class GameScreen implements Screen {
         }
     }
 
-    /** Aristas de colision en rojo, circulo de la bola en verde y normal en amarillo. */
+    /** Depuracion avanzada (F1): colisiones, hitboxes, triggers, activaciones y eventos. */
     private void drawDebug() {
-        if (collisionWorld != null) {
-            collisionWorld.debugDraw(shapes, transform);
+        if (debugOverlay != null) {
+            debugOverlay.render(shapes, batch, transform, camera, level, levelEntities,
+                    triggerVM, collisionWorld, ball, debugMode);
         }
-        if (ball == null) {
-            return;
-        }
-        shapes.begin(ShapeRenderer.ShapeType.Line);
-        float sx = transform.screenX(ball.x);
-        float sy = transform.glY(transform.screenY(ball.y));
-        float radius = ball.radius() * transform.scale;
-
-        shapes.setColor(0f, 1f, 0f, 1f);
-        shapes.circle(sx, sy, radius, 24);
-
-        shapes.setColor(1f, 1f, 0f, 1f);
-        shapes.line(sx, sy,
-                sx + ball.normalX * radius, sy + ball.normalY * radius);
-        shapes.end();
     }
 
     @Override
@@ -762,6 +754,9 @@ public final class GameScreen implements Screen {
 
     @Override
     public void dispose() {
+        if (debugOverlay != null) {
+            debugOverlay.dispose();
+        }
         if (hud != null) {
             hud.dispose();
         }

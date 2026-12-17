@@ -1,6 +1,7 @@
 package com.bouncetales.asset;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
@@ -170,6 +171,56 @@ public final class SpriteBank {
     /** {@code true} si existen todos los PNG del banco en {@link #imageFolder()}. */
     public boolean hasAllImages() {
         return hasAllImages(imageFolder);
+    }
+
+    /** {@code true} si existe al menos un PNG del banco en {@link #imageFolder()}. */
+    public boolean hasAnyImage() {
+        return hasAnyImage(imageFolder);
+    }
+
+    /**
+     * Comprueba si existe al menos un PNG del banco en {@code folder}.
+     */
+    public boolean hasAnyImage(String folder) {
+        if (Gdx.files == null) {
+            return false;
+        }
+        FileHandle dir = Gdx.files.internal(folder);
+        if (dir.exists() && dir.isDirectory()) {
+            FileHandle[] files = dir.list();
+            if (files != null) {
+                for (FileHandle f : files) {
+                    if ("png".equalsIgnoreCase(f.extension())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        if (imageNames.size == 0) {
+            return false;
+        }
+        for (String name : imageNames.values()) {
+            if (Gdx.files.internal(folder + "/" + name).exists()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Cuenta cuantos PNG del banco existen en {@code folder}.
+     */
+    public int countImages(String folder) {
+        if (imageNames.size == 0 || Gdx.files == null) {
+            return 0;
+        }
+        int count = 0;
+        for (String name : imageNames.values()) {
+            if (Gdx.files.internal(folder + "/" + name).exists()) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**

@@ -42,7 +42,9 @@ public final class FontManager {
             + "\u00e1\u00e9\u00ed\u00f3\u00fa"      // a e i o u con tilde
             + "\u00c1\u00c9\u00cd\u00d3\u00da"      // mayusculas con tilde
             + "\u00f1\u00d1\u00fc\u00dc"            // enie y dieresis
-            + "\u00bf\u00a1\u00ba\u00aa";           // signos de apertura y ordinales
+            + "\u00bf\u00a1\u00ba\u00aa"            // signos de apertura y ordinales
+            + "\u25b2\u25bc\u25b6\u25c0"            // triangulos de menu
+            + "\u2605\u2713\u2022\u2014";           // estrella, check, bullet, raya
 
     private FontManager() {
     }

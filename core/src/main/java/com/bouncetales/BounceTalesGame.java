@@ -87,6 +87,7 @@ public final class BounceTalesGame extends Game {
 
     /** Carga un nivel concreto y libera la pantalla anterior. */
     public void openLevel(String name) {
+        ProgressStore.markStarted(name);
         swapScreen(new GameScreen(this, name));
     }
 
